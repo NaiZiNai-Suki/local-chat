@@ -13,7 +13,6 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.fragment.app.Fragment
-import androidx.lifecycle.lifecycleScope
 import com.nearchat.R
 import com.nearchat.appContainer
 import com.nearchat.core.nav.NavigationHost
@@ -26,7 +25,6 @@ import com.nearchat.ui.common.row
 import com.nearchat.ui.common.screenColumn
 import com.nearchat.ui.common.space
 import com.nearchat.ui.common.textOf
-import kotlinx.coroutines.launch
 
 /** P01 - first-run permission gate. */
 class PermissionsFragment : Fragment() {
@@ -34,7 +32,7 @@ class PermissionsFragment : Fragment() {
     private lateinit var bluetoothStatus: TextView
     private lateinit var locationStatus: TextView
     private lateinit var notificationStatus: TextView
-    private var locationAsked = false
+    private var bleAsked = false
 
     private val requestPermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -49,11 +47,8 @@ class PermissionsFragment : Fragment() {
         val context = requireContext()
         val root = context.screenColumn()
 
-        root.addView(context.textOf("开启必要权限", 24f, context.colorOf(R.color.md_on_surface), true))
-        root.addView(
-            context.textOf("三步就能开始聊天", 12f, context.colorOf(R.color.md_on_surface_variant))
-        )
-        root.addView(context.space(heightDp = 10))
+        root.addView(context.textOf("开启必要权限", 16f, context.colorOf(R.color.md_on_surface), true))
+        root.addView(context.space(heightDp = 4))
 
         val bluetoothRow = permissionRow("蓝牙", "用来发现附近的房间")
         bluetoothStatus = bluetoothRow.second
@@ -62,9 +57,9 @@ class PermissionsFragment : Fragment() {
         }
         root.addView(bluetoothRow.first)
 
-        val locationRow = permissionRow("定位权限", "仅用于搜索，不读取位置")
+        val locationRow = permissionRow("附近设备权限", "仅用于搜索，不读取位置")
         locationStatus = locationRow.second
-        locationRow.first.setOnClickListener { askLocation() }
+        locationRow.first.setOnClickListener { askBlePermissions() }
         root.addView(locationRow.first)
 
         val notificationRow = permissionRow("通知", "接收新消息提醒")
@@ -79,8 +74,8 @@ class PermissionsFragment : Fragment() {
         continueButton.setOnClickListener { onContinue() }
         root.addView(continueButton, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
-            context.dp(46)
-        ).apply { bottomMargin = context.dp(8) })
+            context.dp(36)
+        ).apply { topMargin = context.dp(4) })
 
         refresh()
         return root
@@ -94,14 +89,14 @@ class PermissionsFragment : Fragment() {
     private fun permissionRow(title: String, subtitle: String): Pair<LinearLayout, TextView> {
         val context = requireContext()
         val row = context.row().apply {
-            setPadding(0, context.dp(9), 0, context.dp(9))
+            setPadding(0, context.dp(2), 0, context.dp(2))
         }
         val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        column.addView(context.textOf(title, 15f, context.colorOf(R.color.md_on_surface), true))
-        column.addView(context.textOf(subtitle, 11f, context.colorOf(R.color.md_on_surface_variant)))
+        column.addView(context.textOf(title, 13f, context.colorOf(R.color.md_on_surface), true))
+        column.addView(context.textOf(subtitle, 9f, context.colorOf(R.color.md_on_surface_variant)))
         row.addView(column, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-        val status = context.textOf("", 12f, context.colorOf(R.color.md_on_surface_variant), true)
+        val status = context.textOf("", 11f, context.colorOf(R.color.md_on_surface_variant), true)
         row.addView(status)
         row.layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
@@ -127,12 +122,13 @@ class PermissionsFragment : Fragment() {
             bluetoothStatus.setTextColor(warn)
         }
 
+        val bleReady = Permissions.hasBlePermissions(context)
         locationStatus.text = when {
-            Permissions.hasScan(context) -> "已授权"
-            locationAsked -> "去设置"
+            bleReady -> "已授权"
+            bleAsked -> "去设置"
             else -> "去授权"
         }
-        locationStatus.setTextColor(if (Permissions.hasScan(context)) ok else warn)
+        locationStatus.setTextColor(if (bleReady) ok else warn)
 
         notificationStatus.text = when {
             Permissions.hasNotifications(context) -> "已开启"
@@ -143,18 +139,19 @@ class PermissionsFragment : Fragment() {
         )
     }
 
-    private fun askLocation() {
+    private fun askBlePermissions() {
         val context = requireContext()
-        if (Permissions.hasScan(context)) return
-        if (locationAsked && !ActivityCompat.shouldShowRequestPermissionRationale(
-                requireActivity(), Permissions.scanPermission()
-            )
-        ) {
+        if (Permissions.hasBlePermissions(context)) return
+        val activity = requireActivity()
+        val anyPermanentlyDenied = Permissions.blePermissions().any { permission ->
+            bleAsked && !ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)
+        }
+        if (anyPermanentlyDenied) {
             Permissions.openAppSettings(context)
             return
         }
-        locationAsked = true
-        requestPermissions.launch(arrayOf(Permissions.scanPermission()))
+        bleAsked = true
+        requestPermissions.launch(Permissions.blePermissions())
     }
 
     private fun askNotifications() {
@@ -167,15 +164,27 @@ class PermissionsFragment : Fragment() {
 
     private fun onContinue() {
         val context = requireContext()
-        if (!Permissions.bluetoothOn(context) || !Permissions.hasScan(context)) {
-            Toast.makeText(context, "先开启蓝牙和定位权限", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val nav = (requireActivity() as NavigationHost).navigator
-        if (requireContext().appContainer.prefs.onboardingCompleted) {
-            nav.start(Screen.Home)
-        } else {
-            nav.go(Screen.Profile)
+        when {
+            !Permissions.bluetoothOn(context) -> {
+                Toast.makeText(context, "先开启蓝牙", Toast.LENGTH_SHORT).show()
+                Permissions.openBluetoothSettings(context)
+            }
+            !Permissions.hasBlePermissions(context) -> {
+                Toast.makeText(context, "还需要附近设备权限", Toast.LENGTH_SHORT).show()
+                askBlePermissions()
+            }
+            !Permissions.locationServicesOn(context) -> {
+                Toast.makeText(context, "安卓 11 及以下需要打开定位服务", Toast.LENGTH_LONG).show()
+                Permissions.openLocationSettings(context)
+            }
+            else -> {
+                val nav = (requireActivity() as NavigationHost).navigator
+                if (context.appContainer.prefs.onboardingCompleted) {
+                    nav.start(Screen.Home)
+                } else {
+                    nav.go(Screen.Profile)
+                }
+            }
         }
     }
 }

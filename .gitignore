@@ -8,3 +8,6 @@ captures/
 .cxx/
 *.apk
 app/build/
+
+hs_err_pid*.log
+replay_pid*.log

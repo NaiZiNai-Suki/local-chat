@@ -28,10 +28,11 @@ import com.nearchat.data.model.groupConversationId
 import com.nearchat.data.model.privateConversationId
 import com.nearchat.ui.common.colorOf
 import com.nearchat.ui.common.dp
-import com.nearchat.ui.common.screenColumn
+import com.nearchat.ui.common.fixedColumn
 import com.nearchat.ui.common.textOf
 import com.nearchat.ui.common.topBar
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
 /** P07 group chat and P08 private chat share this screen. */
@@ -62,7 +63,7 @@ class ChatFragment : Fragment() {
         val context = requireContext()
         val nav = (requireActivity() as NavigationHost).navigator
 
-        val root = context.screenColumn().apply {
+        val root = context.fixedColumn().apply {
             setPadding(context.dp(12), context.dp(18), context.dp(12), context.dp(8))
         }
 
@@ -104,7 +105,7 @@ class ChatFragment : Fragment() {
         root.addView(banner)
 
         recycler = RecyclerView(context).apply {
-            layoutManager = LinearLayoutManager(context).apply { stackFromEnd = false }
+            layoutManager = LinearLayoutManager(context).apply { stackFromEnd = true }
             setPadding(0, context.dp(4), 0, context.dp(4))
             clipToPadding = false
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -192,6 +193,25 @@ class ChatFragment : Fragment() {
                     .setPositiveButton("回到首页") { _, _ ->
                         (requireActivity() as com.nearchat.core.nav.NavigationHost)
                             .navigator.start(com.nearchat.core.nav.Screen.Home)
+                    }
+                    .show()
+            }
+        }
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            roomManager.hostError.filterNotNull().collect { error ->
+                roomManager.hostError.value = null
+                com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+                    .setTitle("无法创建房间")
+                    .setMessage(error)
+                    .setCancelable(false)
+                    .setPositiveButton("回到首页") { _, _ ->
+                        roomManager.stop()
+                        viewLifecycleOwner.lifecycleScope.launch {
+                            repo.leaveRoom(roomId)
+                            (requireActivity() as com.nearchat.core.nav.NavigationHost)
+                                .navigator.start(com.nearchat.core.nav.Screen.Home)
+                        }
                     }
                     .show()
             }

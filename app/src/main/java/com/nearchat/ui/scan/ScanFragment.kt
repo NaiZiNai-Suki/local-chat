@@ -30,6 +30,7 @@ class ScanFragment : Fragment() {
 
     private lateinit var listContainer: LinearLayout
     private lateinit var status: TextView
+    private lateinit var fixButton: TextView
 
     private val manager: RoomManager
         get() = requireContext().appContainer.roomManager
@@ -58,12 +59,19 @@ class ScanFragment : Fragment() {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_HORIZONTAL
         }
-        radarRow.addView(radar, LinearLayout.LayoutParams(context.dp(104), context.dp(104)))
+        radarRow.addView(radar, LinearLayout.LayoutParams(context.dp(56), context.dp(56)))
         root.addView(radarRow)
 
         status = context.textOf("", 11f, context.colorOf(R.color.md_on_surface_variant))
         status.gravity = android.view.Gravity.CENTER_HORIZONTAL
         root.addView(status)
+
+        fixButton = context.textOf("去处理", 12f, context.colorOf(R.color.md_primary), true)
+        fixButton.gravity = android.view.Gravity.CENTER_HORIZONTAL
+        fixButton.setPadding(0, context.dp(2), 0, context.dp(2))
+        fixButton.visibility = View.GONE
+        fixButton.setOnClickListener { fixBlocker() }
+        root.addView(fixButton)
 
         listContainer = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         root.addView(
@@ -73,7 +81,7 @@ class ScanFragment : Fragment() {
 
         val hint = context.textOf(
             "没看到？让对方先创建房间，并保持 10 米内。",
-            11f,
+            10f,
             context.colorOf(R.color.md_on_surface_variant)
         )
         hint.gravity = android.view.Gravity.CENTER_HORIZONTAL
@@ -85,12 +93,33 @@ class ScanFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
-        if (!Permissions.hasScan(requireContext())) {
-            renderPermissionMissing()
+        val blocker = Permissions.scanBlocker(requireContext())
+        if (blocker != null) {
+            renderBlocker(blocker)
             return
         }
+        fixButton.visibility = View.GONE
         observe()
         manager.startScan()
+    }
+
+    private fun renderBlocker(message: String) {
+        listContainer.removeAllViews()
+        listContainer.addView(
+            requireContext().textOf(message, 12f, requireContext().colorOf(R.color.md_warning))
+        )
+        fixButton.visibility = View.VISIBLE
+    }
+
+    private fun fixBlocker() {
+        val context = requireContext()
+        val nav = (requireActivity() as NavigationHost).navigator
+        when {
+            !Permissions.bluetoothOn(context) -> Permissions.openBluetoothSettings(context)
+            !Permissions.hasBlePermissions(context) -> nav.go(Screen.Permissions)
+            !Permissions.locationServicesOn(context) -> Permissions.openLocationSettings(context)
+            else -> manager.startScan()
+        }
     }
 
     override fun onPause() {
@@ -111,8 +140,20 @@ class ScanFragment : Fragment() {
                     }
                 }
                 launch {
+                    manager.rawScanCount.collect { raw ->
+                        if (raw > 0 && manager.results.value.isEmpty() && manager.scanning.value) {
+                            status.text = "已扫到 $raw 个蓝牙设备，暂无近聊房间"
+                        }
+                    }
+                }
+                launch {
                     manager.scanError.collect { error ->
-                        if (error != null) status.text = error
+                        if (error != null) {
+                            status.text = error
+                            fixButton.visibility = View.VISIBLE
+                        } else {
+                            fixButton.visibility = View.GONE
+                        }
                     }
                 }
                 launch {
@@ -158,7 +199,7 @@ class ScanFragment : Fragment() {
         listContainer.removeAllViews()
         if (rooms.isEmpty()) {
             listContainer.addView(
-                context.textOf("附近没有房间", 14f, context.colorOf(R.color.md_on_surface), true)
+                context.textOf("附近没有房间", 13f, context.colorOf(R.color.md_on_surface), true)
             )
             listContainer.addView(
                 context.textOf(

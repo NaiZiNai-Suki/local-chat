@@ -14,7 +14,7 @@ object BleUuids {
     val TX: UUID = UUID.fromString("6e400003-b5a3-f393-e0a9-e50e24dcca9e")
     val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
-    const val COMPANY_ID = 0xFFFF
+    const val COMPANY_ID = 0x4E43
     const val DEFAULT_MTU = 23
     const val PREFERRED_MTU = 247
     const val MAX_CHUNK = 180
@@ -53,8 +53,12 @@ class ServerLink(
     override fun send(frame: Frame) {
         val chunk = (mtu - 3).coerceIn(20, BleUuids.MAX_CHUNK)
         Frames.split(frame, chunk).forEach { bytes ->
-            tx.value = bytes
-            server.notifyCharacteristicChanged(device, tx, false)
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                server.notifyCharacteristicChanged(device, tx, false, bytes)
+            } else {
+                tx.value = bytes
+                server.notifyCharacteristicChanged(device, tx, false)
+            }
         }
     }
 
@@ -96,9 +100,19 @@ class ClientLink(
         if (writing) return
         val next = synchronized(queue) { queue.removeFirstOrNull() } ?: return
         writing = true
-        rx.value = next
-        rx.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-        val ok = runCatching { gatt.writeCharacteristic(rx) }.getOrDefault(false)
+        val ok: Boolean = if (android.os.Build.VERSION.SDK_INT >= 33) {
+            gatt.writeCharacteristic(
+                rx,
+                next,
+                BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
+            ) == android.bluetooth.BluetoothStatusCodes.SUCCESS
+        } else {
+            @Suppress("DEPRECATION")
+            rx.value = next
+            rx.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            @Suppress("DEPRECATION")
+            gatt.writeCharacteristic(rx)
+        }
         if (!ok) {
             writing = false
         }

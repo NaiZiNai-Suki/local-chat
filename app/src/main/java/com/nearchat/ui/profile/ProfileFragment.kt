@@ -11,8 +11,6 @@ import android.widget.LinearLayout
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.textfield.TextInputEditText
-import com.google.android.material.textfield.TextInputLayout
 import com.nearchat.R
 import com.nearchat.appContainer
 import com.nearchat.core.nav.NavigationHost
@@ -50,43 +48,50 @@ class ProfileFragment : Fragment() {
 
         val root = context.screenColumn()
         val nav = (requireActivity() as NavigationHost).navigator
-        root.addView(
-            context.topBar(
-                if (firstRun) "给自己起个名字" else "昵称与头像",
-                if (nav.canGoBack()) ({ nav.back() }) else null
+        if (!firstRun) {
+            root.addView(
+                context.topBar(
+                    "昵称与头像",
+                    if (nav.canGoBack()) ({ nav.back() }) else null
+                )
             )
-        )
+        } else {
+            root.addView(
+                context.textOf("给自己起个名字", 16f, context.colorOf(R.color.md_on_surface), true)
+            )
+            root.addView(context.space(heightDp = 2))
+        }
 
         avatar = AvatarView(context).apply {
             initial = prefs.nickname
             colorIndex = selectedColor
         }
         val avatarRow = context.row().apply { gravity = android.view.Gravity.CENTER_HORIZONTAL }
-        avatarRow.addView(avatar, LinearLayout.LayoutParams(context.dp(72), context.dp(72)))
+        avatarRow.addView(avatar, LinearLayout.LayoutParams(context.dp(40), context.dp(40)))
         root.addView(avatarRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = context.dp(8); bottomMargin = context.dp(8) })
+        ).apply { topMargin = context.dp(2); bottomMargin = context.dp(2) })
 
-        val inputLayout = TextInputLayout(context).apply {
-            hint = "昵称"
-            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
-            setBoxCornerRadii(
-                context.dp(16).toFloat(),
-                context.dp(16).toFloat(),
-                context.dp(16).toFloat(),
-                context.dp(16).toFloat()
-            )
-        }
-        input = TextInputEditText(context).apply {
+        input = EditText(context).apply {
+            hint = "昵称（2–12 个字）"
             setText(prefs.nickname)
             setSingleLine(true)
             setSelectAllOnFocus(true)
+            textSize = 14f
+            setPadding(context.dp(12), 0, context.dp(12), 0)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = context.dp(14).toFloat()
+                setColor(context.colorOf(R.color.md_surface))
+                setStroke(context.dp(1), context.colorOf(R.color.md_outline))
+            }
         }
-        inputLayout.addView(input)
-        root.addView(inputLayout)
+        root.addView(input, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            context.dp(42)
+        ))
 
-        val colors = context.row().apply { setPadding(0, context.dp(10), 0, 0) }
+        val colors = context.row().apply { setPadding(0, context.dp(6), 0, 0) }
         repeat(AvatarView.AVATAR_COLORS.size) { index ->
             val dot = View(context).apply {
                 background = dotDrawable(index, index == selectedColor)
@@ -98,28 +103,19 @@ class ProfileFragment : Fragment() {
                     }
                 }
             }
-            colors.addView(dot, LinearLayout.LayoutParams(context.dp(26), context.dp(26)).apply {
+            colors.addView(dot, LinearLayout.LayoutParams(context.dp(20), context.dp(20)).apply {
                 leftMargin = context.dp(4)
                 rightMargin = context.dp(4)
             })
         }
         root.addView(colors)
 
-        val hint = context.textOf(
-            "2–12 个字，允许重名",
-            11f,
-            context.colorOf(R.color.md_on_surface_variant)
-        )
-        root.addView(hint, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = context.dp(8) })
-
-        root.addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
-
         submit = context.primaryButton(if (firstRun) "下一步" else "保存")
         submit.setOnClickListener { save() }
-        root.addView(submit)
+        root.addView(submit, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            context.dp(34)
+        ).apply { topMargin = context.dp(6) })
 
         input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit

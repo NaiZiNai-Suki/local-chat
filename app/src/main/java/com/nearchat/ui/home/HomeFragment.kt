@@ -50,8 +50,9 @@ class HomeFragment : Fragment() {
         container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
-        root = requireContext().screenColumn()
-        return root
+        val scroll = requireContext().screenColumn()
+        root = scroll.column
+        return scroll
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -90,23 +91,44 @@ class HomeFragment : Fragment() {
         root.removeAllViews()
 
         val top = context.row()
+        val bluetoothOn = Permissions.bluetoothOn(context)
+        val stateDot = View(context).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(
+                    context.colorOf(
+                        if (bluetoothOn) R.color.md_success else R.color.md_warning
+                    )
+                )
+            }
+        }
+        top.addView(stateDot, LinearLayout.LayoutParams(context.dp(8), context.dp(8)).apply {
+            rightMargin = context.dp(6)
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        })
         val avatar = AvatarView(context).apply {
             initial = prefs.nickname
             colorIndex = prefs.avatarColor
         }
-        top.addView(avatar, LinearLayout.LayoutParams(context.dp(32), context.dp(32)))
-        top.addView(context.space(widthDp = 8))
+        top.addView(avatar, LinearLayout.LayoutParams(context.dp(28), context.dp(28)))
+        top.addView(context.space(widthDp = 6))
         top.addView(
-            context.textOf(prefs.nickname, 14f, context.colorOf(R.color.md_on_surface), true),
+            context.textOf(prefs.nickname, 13f, context.colorOf(R.color.md_on_surface), true),
             LinearLayout.LayoutParams(0, WRAP, 1f)
         )
-        val settingsButton = context.textButton("设置")
+        val settingsButton = context.textOf("设置", 12f, context.colorOf(R.color.md_primary))
+        settingsButton.setPadding(context.dp(8), context.dp(6), context.dp(4), context.dp(6))
         settingsButton.setOnClickListener { nav.go(Screen.Settings) }
         top.addView(settingsButton)
         root.addView(top)
 
         if (!Permissions.hasNotifications(context)) {
-            val banner = context.textButton("通知未开启 · 去开启", context.colorOf(R.color.md_warning))
+            val banner = context.textOf(
+                "通知未开启 · 去开启",
+                11f,
+                context.colorOf(R.color.md_warning)
+            )
+            banner.setPadding(0, context.dp(2), 0, context.dp(2))
             banner.setOnClickListener {
                 Permissions.openAppSettings(context)
             }
@@ -125,36 +147,26 @@ class HomeFragment : Fragment() {
         val context = requireContext()
         val nav = (requireActivity() as NavigationHost).navigator
 
-        root.addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
-        val title = context.textOf("近聊", 30f, context.colorOf(R.color.md_on_surface), true)
+        root.addView(context.space(heightDp = 4))
+        val title = context.textOf("近聊", 22f, context.colorOf(R.color.md_on_surface), true)
         title.gravity = android.view.Gravity.CENTER_HORIZONTAL
         root.addView(title, LinearLayout.LayoutParams(MATCH, WRAP))
         val tagline = context.textOf(
             "蓝牙直连 · 不用网络",
-            12f,
+            10f,
             context.colorOf(R.color.md_on_surface_variant)
         )
         tagline.gravity = android.view.Gravity.CENTER_HORIZONTAL
         root.addView(tagline, LinearLayout.LayoutParams(MATCH, WRAP))
-
-        val bluetoothOn = Permissions.bluetoothOn(context)
-        val status = context.textOf(
-            if (bluetoothOn) "● 蓝牙已开启" else "● 蓝牙未开启",
-            12f,
-            if (bluetoothOn) context.colorOf(R.color.md_success) else context.colorOf(R.color.md_warning)
-        )
-        status.gravity = android.view.Gravity.CENTER_HORIZONTAL
-        status.setPadding(0, context.dp(6), 0, context.dp(6))
-        root.addView(status, LinearLayout.LayoutParams(MATCH, WRAP))
-        root.addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
+        root.addView(context.space(heightDp = 4))
 
         val create = context.primaryButton("创建房间")
         create.setOnClickListener { nav.go(Screen.CreateRoom) }
-        root.addView(create)
-        root.addView(context.space(heightDp = 6))
+        root.addView(create, LinearLayout.LayoutParams(MATCH, context.dp(36)))
+        root.addView(context.space(heightDp = 4))
         val join = context.outlinedButton("加入房间")
         join.setOnClickListener { nav.go(Screen.Scan) }
-        root.addView(join)
+        root.addView(join, LinearLayout.LayoutParams(MATCH, context.dp(36)))
     }
 
     private fun renderRoomHome(ui: HomeUi) {

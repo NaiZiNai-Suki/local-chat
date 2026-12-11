@@ -11,6 +11,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.nearchat.core.permissions.Permissions
 import com.nearchat.net.AckCode
 import com.nearchat.net.Frame
 import com.nearchat.net.FrameCodec
@@ -63,6 +64,10 @@ class JoinRadio(
     }
 
     fun connect() {
+        if (!Permissions.hasConnect(appContext)) {
+            listener?.onError("缺少蓝牙权限，请回到权限页开启")
+            return
+        }
         val manager = appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
         val adapter = manager?.adapter
         if (adapter == null || !adapter.isEnabled) {
@@ -130,10 +135,22 @@ class JoinRadio(
                     return@post
                 }
                 runCatching { gatt.setCharacteristicNotification(tx, true) }
+                runCatching { gatt.requestMtu(BleUuids.PREFERRED_MTU) }
                 val cccd = tx.getDescriptor(BleUuids.CCCD)
                 if (cccd != null) {
-                    cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                    runCatching { gatt.writeDescriptor(cccd) }
+                    if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        runCatching {
+                            gatt.writeDescriptor(
+                                cccd,
+                                BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE,
+                            )
+                        }
+                    } else {
+                        @Suppress("DEPRECATION")
+                        cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                        @Suppress("DEPRECATION")
+                        runCatching { gatt.writeDescriptor(cccd) }
+                    }
                 }
                 val clientLink = ClientLink(gatt, rx)
                 clientLink.peerId = hello.deviceId
@@ -150,6 +167,14 @@ class JoinRadio(
             characteristic: BluetoothGattCharacteristic,
         ) {
             val value = characteristic.value ?: return
+            main.post { onBytes(value) }
+        }
+
+        override fun onCharacteristicChanged(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray,
+        ) {
             main.post { onBytes(value) }
         }
 

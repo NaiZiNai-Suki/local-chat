@@ -17,6 +17,7 @@ import android.bluetooth.le.BluetoothLeAdvertiser
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import com.nearchat.core.permissions.Permissions
 import com.nearchat.data.model.RoomMode
 import com.nearchat.net.AdvertCodec
 import com.nearchat.net.Frame
@@ -91,11 +92,15 @@ class HostRadio(
             fail("请先开启蓝牙")
             return
         }
-        if (!adapter.isMultipleAdvertisementSupported) {
-            fail("这台设备不支持创建房间，请改用加入")
+        if (!Permissions.hasBlePermissions(appContext)) {
+            fail("缺少蓝牙权限，请回到权限页开启")
             return
         }
-        val gattServer = manager.openGattServer(appContext, serverCallback)
+        val gattServer = try {
+            manager.openGattServer(appContext, serverCallback)
+        } catch (error: SecurityException) {
+            null
+        }
         if (gattServer == null) {
             fail("初始化蓝牙服务失败，请重试")
             return
@@ -331,7 +336,7 @@ class HostRadio(
             .setConnectable(true)
             .setTimeout(0)
             .build()
-        val name = roomName.take(6)
+        val name = roomName.take(4)
         val payload = AdvertCodec.encode(
             RoomAdvert(
                 roomId = roomId.hashCode(),
@@ -343,15 +348,33 @@ class HostRadio(
             )
         )
         val data = AdvertiseData.Builder()
+            .setIncludeDeviceName(false)
+            .setIncludeTxPowerLevel(false)
             .addManufacturerData(BleUuids.COMPANY_ID, payload)
             .build()
         val callback = object : AdvertiseCallback() {
             override fun onStartFailure(errorCode: Int) {
-                fail("广播失败（错误码 $errorCode），请关闭蓝牙再试")
+                if (errorCode == AdvertiseCallback.ADVERTISE_FAILED_ALREADY_STARTED) return
+                fail(advertiseError(errorCode))
             }
         }
         advertiseCallback = callback
-        runCatching { leAdvertiser.startAdvertising(settings, data, callback) }
+        try {
+            leAdvertiser.startAdvertising(settings, data, callback)
+        } catch (error: SecurityException) {
+            fail("缺少广播权限，请回到权限页开启")
+        } catch (error: Exception) {
+            fail("广播失败：${error.message ?: "未知错误"}")
+        }
+    }
+
+    private fun advertiseError(code: Int): String = when (code) {
+        AdvertiseCallback.ADVERTISE_FAILED_DATA_TOO_LARGE -> "广播数据过长，部分机型不支持，请改用加入"
+        AdvertiseCallback.ADVERTISE_FAILED_TOO_MANY_ADVERTISERS -> "已有其他应用正在使用蓝牙广播，请稍后再试"
+        AdvertiseCallback.ADVERTISE_FAILED_ALREADY_STARTED -> "蓝牙广播已在运行，请重试"
+        AdvertiseCallback.ADVERTISE_FAILED_INTERNAL_ERROR -> "蓝牙广播失败，请关闭蓝牙再打开后重试"
+        AdvertiseCallback.ADVERTISE_FAILED_FEATURE_UNSUPPORTED -> "这台设备不支持创建房间，请改用加入"
+        else -> "广播失败（错误码 $code），请关闭蓝牙再试"
     }
 
     private fun stopAdvertising() {

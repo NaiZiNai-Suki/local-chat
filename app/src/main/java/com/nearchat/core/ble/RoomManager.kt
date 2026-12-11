@@ -8,6 +8,7 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import com.nearchat.core.permissions.Permissions
 import com.nearchat.data.db.MemberEntity
 import com.nearchat.data.db.RoomEntity
 import com.nearchat.data.model.RoomMode
@@ -55,10 +56,14 @@ class RoomManager(
     private val main = Handler(Looper.getMainLooper())
 
     val scanning = MutableStateFlow(false)
+
+    /** Number of BLE advertisements seen by the last scan, including non-NearChat ones. */
+    val rawScanCount = MutableStateFlow(0)
     val results = MutableStateFlow<List<FoundRoom>>(emptyList())
     val scanError = MutableStateFlow<String?>(null)
     val joinState = MutableStateFlow<JoinState>(JoinState.Idle)
     val hosting = MutableStateFlow(false)
+    val hostError = MutableStateFlow<String?>(null)
     val linkLost = MutableStateFlow(false)
 
     /** Set when the host dissolved the room; the chat screen returns home. */
@@ -108,14 +113,15 @@ class RoomManager(
 
     fun startScan() {
         stopScan()
+        val blocker = Permissions.scanBlocker(appContext)
+        if (blocker != null) {
+            scanError.value = blocker
+            return
+        }
         val manager = appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
         val adapter = manager?.adapter
         if (adapter == null) {
             scanError.value = "这台设备不支持蓝牙"
-            return
-        }
-        if (!adapter.isEnabled) {
-            scanError.value = "请先开启蓝牙"
             return
         }
         val scanner = adapter.bluetoothLeScanner
@@ -125,9 +131,11 @@ class RoomManager(
         }
         found.clear()
         results.value = emptyList()
+        rawScanCount.value = 0
         scanError.value = null
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
+                rawScanCount.value = rawScanCount.value + 1
                 onScan(result)
             }
 
@@ -147,9 +155,14 @@ class RoomManager(
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .setReportDelay(0)
             .build()
-        val started = runCatching { scanner.startScan(null, settings, callback) }.isSuccess
+        val started = try {
+            scanner.startScan(null, settings, callback)
+            true
+        } catch (error: SecurityException) {
+            false
+        }
         if (!started) {
-            scanError.value = "无法开始扫描，请检查权限"
+            scanError.value = "无法开始扫描，请检查蓝牙权限与定位服务"
             scannerCallback = null
             return
         }
@@ -183,6 +196,7 @@ class RoomManager(
 
     fun hostRoom(room: RoomEntity, passHash: Int) {
         stop()
+        hostError.value = null
         hostedRoom = room
         hosting.value = true
         val radio = HostRadio(
@@ -205,6 +219,7 @@ class RoomManager(
 
             override fun onError(message: String) {
                 hosting.value = false
+                hostError.value = message
                 scanError.value = message
             }
 

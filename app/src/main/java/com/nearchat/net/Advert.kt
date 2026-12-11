@@ -18,7 +18,7 @@ data class RoomAdvert(
 
 object AdvertCodec {
 
-    const val COMPANY_ID = 0xFFFF
+    const val COMPANY_ID = 0x4E43
     const val MAX_NAME_BYTES = 18 // 6 Chinese characters
     const val MAX_SIZE = 24
     const val PAYLOAD_VERSION = 1

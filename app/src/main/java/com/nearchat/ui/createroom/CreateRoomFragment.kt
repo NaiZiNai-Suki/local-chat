@@ -20,6 +20,7 @@ import com.nearchat.R
 import com.nearchat.appContainer
 import com.nearchat.core.nav.NavigationHost
 import com.nearchat.core.nav.Screen
+import com.nearchat.core.permissions.Permissions
 import com.nearchat.data.model.RoomMode
 import com.nearchat.ui.common.PasscodePad
 import com.nearchat.ui.common.colorOf
@@ -30,6 +31,8 @@ import com.nearchat.ui.common.screenColumn
 import com.nearchat.ui.common.space
 import com.nearchat.ui.common.textOf
 import com.nearchat.ui.common.topBar
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -56,26 +59,34 @@ class CreateRoomFragment : Fragment() {
         val prefs = context.appContainer.prefs
         val nav = (requireActivity() as NavigationHost).navigator
 
+        val frame = android.widget.FrameLayout(context)
         val root = context.screenColumn()
+        frame.addView(
+            root,
+            android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
         root.addView(context.topBar("创建房间") { nav.back() })
 
-        val inputLayout = TextInputLayout(context).apply {
+        nameInput = EditText(context).apply {
             hint = "房间名"
-            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
-            setBoxCornerRadii(
-                context.dp(16).toFloat(),
-                context.dp(16).toFloat(),
-                context.dp(16).toFloat(),
-                context.dp(16).toFloat()
-            )
-        }
-        nameInput = TextInputEditText(context).apply {
             setText(prefs.nickname + "的房间")
             filters = arrayOf(InputFilter.LengthFilter(16))
             setSingleLine(true)
+            textSize = 14f
+            setPadding(context.dp(12), 0, context.dp(12), 0)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = context.dp(14).toFloat()
+                setColor(context.colorOf(R.color.md_surface))
+                setStroke(context.dp(1), context.colorOf(R.color.md_outline))
+            }
         }
-        inputLayout.addView(nameInput)
-        root.addView(inputLayout)
+        root.addView(nameInput, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            context.dp(44)
+        ))
 
         val passcodeRow = context.row().apply {
             setPadding(0, context.dp(6), 0, context.dp(2))
@@ -101,8 +112,8 @@ class CreateRoomFragment : Fragment() {
         }
         root.addView(passcodePad)
 
-        root.addView(context.space(heightDp = 4))
-        root.addView(context.textOf("连接模式", 12f, context.colorOf(R.color.md_on_surface_variant)))
+        root.addView(context.space(heightDp = 2))
+        root.addView(context.textOf("连接模式", 11f, context.colorOf(R.color.md_on_surface_variant)))
 
         val modes = context.row().apply { setPadding(0, context.dp(4), 0, 0) }
         directButton = MaterialButton(context).apply {
@@ -131,20 +142,36 @@ class CreateRoomFragment : Fragment() {
 
         modeDescription = context.textOf(
             "",
-            11f,
+            9f,
             context.colorOf(R.color.md_on_surface_variant)
-        ).apply { setPadding(0, context.dp(4), 0, 0) }
+        ).apply { setPadding(0, context.dp(2), 0, 0) }
         root.addView(modeDescription)
 
-        root.addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
-
+        root.setPadding(
+            0, 0, 0, context.dp(60)
+        )
         createButton = context.primaryButton("创建并进入")
         createButton.setOnClickListener { createRoom() }
-        root.addView(createButton)
+        val bar = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(context.colorOf(R.color.md_background))
+            setPadding(context.dp(20), context.dp(8), context.dp(20), context.dp(6))
+        }
+        bar.addView(createButton, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            context.dp(36)
+        ))
+        frame.addView(
+            bar,
+            android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT
+            ).apply { gravity = android.view.Gravity.BOTTOM }
+        )
 
         selectMode(RoomMode.DIRECT)
         validate()
-        return root
+        return frame
     }
 
     private fun selectMode(value: RoomMode) {
@@ -179,6 +206,12 @@ class CreateRoomFragment : Fragment() {
     private fun createRoom() {
         if (creating) return
         val context = requireContext()
+        val nav = (requireActivity() as NavigationHost).navigator
+        if (!Permissions.bluetoothOn(context) || !Permissions.hasBlePermissions(context)) {
+            Toast.makeText(context, "请先开启蓝牙和附近设备权限", Toast.LENGTH_SHORT).show()
+            nav.go(Screen.Permissions)
+            return
+        }
         val name = nameInput.text.toString().trim()
         if (name.isEmpty()) return
         val passcode = if (passcodeEnabled) passcodePad.value() else null
@@ -186,7 +219,6 @@ class CreateRoomFragment : Fragment() {
             Toast.makeText(context, "请设置 4 位口令", Toast.LENGTH_SHORT).show()
             return
         }
-        val nav = (requireActivity() as NavigationHost).navigator
         creating = true
         createButton.text = "正在创建…"
         validate()
@@ -201,7 +233,9 @@ class CreateRoomFragment : Fragment() {
             if (room == null) {
                 Toast.makeText(context, "创建失败，请确认蓝牙已开启", Toast.LENGTH_SHORT).show()
             } else {
-                context.appContainer.roomManager.hostRoom(room, passcode?.hashCode() ?: 0)
+                runCatching {
+                    context.appContainer.roomManager.hostRoom(room, passcode?.hashCode() ?: 0)
+                }
                 nav.go(Screen.GroupChat(room.id))
             }
         }

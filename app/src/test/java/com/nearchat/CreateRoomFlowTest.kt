@@ -1,5 +1,6 @@
 package com.nearchat
 
+import android.bluetooth.BluetoothManager
 import android.os.Looper
 import android.widget.EditText
 import androidx.fragment.app.Fragment
@@ -27,6 +28,13 @@ class CreateRoomFlowTest {
         val context = RuntimeEnvironment.getApplication()
         TestViews.clearPrefs(context)
         context.appContainer.prefs.onboardingCompleted = true
+        val adapter = context.getSystemService(BluetoothManager::class.java).adapter
+        shadowOf(adapter).setEnabled(true)
+        shadowOf(context).grantPermissions(
+            android.Manifest.permission.BLUETOOTH_SCAN,
+            android.Manifest.permission.BLUETOOTH_CONNECT,
+            android.Manifest.permission.BLUETOOTH_ADVERTISE
+        )
 
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         (activity as NavigationHost).navigator.go(Screen.CreateRoom)

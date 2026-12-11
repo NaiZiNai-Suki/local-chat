@@ -33,10 +33,48 @@ fun Context.textOf(
     if (medium) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 }
 
-fun Context.screenColumn(): LinearLayout = LinearLayout(this).apply {
+fun Context.screenColumn(): ScreenScroll = ScreenScroll(this)
+
+/** Non-scrolling column for screens with a RecyclerView or a fixed bottom bar. */
+fun Context.fixedColumn(): LinearLayout = LinearLayout(this).apply {
     orientation = LinearLayout.VERTICAL
-    setPadding(dp(16), dp(22), dp(16), dp(14))
+    setPadding(dp(12), dp(8), dp(12), dp(6))
     layoutParams = ViewGroup.LayoutParams(MATCH, MATCH)
+}
+
+/**
+ * Vertical column that scrolls when the 200dp round screen cannot fit all rows.
+ * Behaves like a LinearLayout: addView() writes into the inner column.
+ */
+class ScreenScroll(context: Context) : android.widget.ScrollView(context) {
+
+    val column: LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(context.dp(12), context.dp(8), context.dp(12), context.dp(6))
+        layoutParams = ViewGroup.LayoutParams(MATCH, WRAP)
+    }
+
+    init {
+        isFillViewport = true
+        clipToPadding = false
+        super.addView(column, ViewGroup.LayoutParams(MATCH, WRAP))
+    }
+
+    override fun addView(child: View?) {
+        if (child === column) super.addView(child) else column.addView(child)
+    }
+
+    override fun addView(child: View?, params: ViewGroup.LayoutParams?) {
+        if (child === column) super.addView(child, params) else column.addView(child, params)
+    }
+
+    override fun addView(child: View?, index: Int, params: ViewGroup.LayoutParams?) {
+        if (child === column) super.addView(child, index, params) else column.addView(child, index, params)
+    }
+
+    override fun addView(child: View?, index: Int) {
+        if (child === column) super.addView(child, index) else column.addView(child, index)
+    }
 }
 
 fun Context.row(): LinearLayout = LinearLayout(this).apply {
@@ -58,26 +96,32 @@ fun Context.divider(): View = View(this).apply {
 
 fun Context.primaryButton(text: CharSequence): MaterialButton = MaterialButton(this).apply {
     this.text = text
-    textSize = 14f
+    textSize = 13f
     isAllCaps = false
-    setCornerRadius(dp(24))
-    minHeight = dp(46)
+    setCornerRadius(dp(20))
+    minHeight = dp(34)
+    insetTop = 0
+    insetBottom = 0
+    setPadding(dp(12), 0, dp(12), 0)
     backgroundTintList = ColorStateList.valueOf(colorOf(R.color.md_primary_container))
     setTextColor(colorOf(R.color.md_on_primary_container))
-    layoutParams = LinearLayout.LayoutParams(MATCH, dp(46))
+    layoutParams = LinearLayout.LayoutParams(MATCH, dp(34))
 }
 
 fun Context.outlinedButton(text: CharSequence): MaterialButton = MaterialButton(this).apply {
     this.text = text
-    textSize = 14f
+    textSize = 13f
     isAllCaps = false
-    setCornerRadius(dp(24))
-    minHeight = dp(46)
+    setCornerRadius(dp(20))
+    minHeight = dp(34)
+    insetTop = 0
+    insetBottom = 0
+    setPadding(dp(12), 0, dp(12), 0)
     strokeWidth = dp(1)
     strokeColor = ColorStateList.valueOf(colorOf(R.color.md_outline))
     backgroundTintList = ColorStateList.valueOf(0)
     setTextColor(colorOf(R.color.md_primary))
-    layoutParams = LinearLayout.LayoutParams(MATCH, dp(46))
+    layoutParams = LinearLayout.LayoutParams(MATCH, dp(34))
 }
 
 fun Context.textButton(text: CharSequence, color: Int = colorOf(R.color.md_primary)): MaterialButton =
@@ -111,7 +155,7 @@ fun Context.topBar(title: String, onBack: (() -> Unit)? = null): LinearLayout = 
         addView(back)
         addView(space(4))
     }
-    val label = textOf(title, 18f, colorOf(R.color.md_on_surface), medium = true).apply {
+    val label = textOf(title, 16f, colorOf(R.color.md_on_surface), medium = true).apply {
         maxLines = 1
         ellipsize = android.text.TextUtils.TruncateAt.END
     }
