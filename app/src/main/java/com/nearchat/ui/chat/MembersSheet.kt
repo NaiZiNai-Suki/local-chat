@@ -174,6 +174,7 @@ class MembersSheet : BottomSheetDialogFragment() {
                     if (selfIsHost) {
                         container.roomManager.dissolveRoom(roomId)
                     } else {
+                        container.roomManager.stop()
                         container.chatRepository.leaveRoom(roomId)
                     }
                     dismiss()

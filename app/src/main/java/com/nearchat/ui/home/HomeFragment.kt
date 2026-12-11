@@ -223,6 +223,7 @@ class HomeFragment : Fragment() {
             .setNegativeButton("取消", null)
             .setPositiveButton("退出") { _, _ ->
                 viewLifecycleOwner.lifecycleScope.launch {
+                    context.appContainer.roomManager.stop()
                     context.appContainer.chatRepository.leaveRoom(roomId)
                 }
             }
