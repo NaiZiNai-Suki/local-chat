@@ -83,8 +83,11 @@ class ClientLink(
     override var onBytes: ((ByteArray) -> Unit)? = null
     override var onClosed: (() -> Unit)? = null
 
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private val queue = ArrayDeque<ByteArray>()
     private var writing = false
+    private var pending: ByteArray? = null
+    private var failures = 0
 
     fun updateMtu(value: Int) {
         if (value > 0) mtu = value
@@ -96,31 +99,55 @@ class ClientLink(
         drain()
     }
 
+    private fun write(bytes: ByteArray): Boolean = if (android.os.Build.VERSION.SDK_INT >= 33) {
+        gatt.writeCharacteristic(
+            rx,
+            bytes,
+            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
+        ) == android.bluetooth.BluetoothStatusCodes.SUCCESS
+    } else {
+        @Suppress("DEPRECATION")
+        rx.value = bytes
+        rx.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        @Suppress("DEPRECATION")
+        gatt.writeCharacteristic(rx)
+    }
+
     private fun drain() {
         if (writing) return
-        val next = synchronized(queue) { queue.removeFirstOrNull() } ?: return
+        val next = pending ?: synchronized(queue) { queue.removeFirstOrNull() } ?: return
+        pending = next
         writing = true
-        val ok: Boolean = if (android.os.Build.VERSION.SDK_INT >= 33) {
-            gatt.writeCharacteristic(
-                rx,
-                next,
-                BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
-            ) == android.bluetooth.BluetoothStatusCodes.SUCCESS
-        } else {
-            @Suppress("DEPRECATION")
-            rx.value = next
-            rx.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-            @Suppress("DEPRECATION")
-            gatt.writeCharacteristic(rx)
-        }
+        val ok = runCatching { write(next) }.getOrDefault(false)
         if (!ok) {
+            // The stack is busy (MTU exchange, descriptor write, previous write):
+            // keep the frame and retry instead of dropping it.
             writing = false
+            failures++
+            if (failures > 40) {
+                pending = null
+                failures = 0
+                drain()
+                return
+            }
+            handler.postDelayed({ drain() }, 120)
+            return
         }
+        failures = 0
+        handler.postDelayed({
+            // Some stacks never deliver the completion callback; unblock the queue.
+            if (writing && pending === next) {
+                writing = false
+                pending = null
+                drain()
+            }
+        }, 1_500)
     }
 
     /** Called from the GATT callback once a write completes. */
     fun onWriteFinished() {
         writing = false
+        pending = null
         drain()
     }
 

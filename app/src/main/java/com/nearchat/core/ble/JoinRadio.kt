@@ -36,6 +36,7 @@ class JoinRadio(
         fun onMembers(members: List<ProtocolCodec.MemberInfo>)
         fun onError(message: String)
         fun onClosed()
+        fun onStage(stage: String) {}
         fun onRoomClosed() {}
         fun onText(from: Int, text: String, msgId: Int) {}
         fun onPrivate(from: Int, text: String, msgId: Int) {}
@@ -55,10 +56,11 @@ class JoinRadio(
     private var notified = false
     private var closed = false
     private var roomEndedNotice = false
+    private var helloAttempts = 0
 
     private val timeout = Runnable {
         if (!notified) {
-            listener?.onError("连接超时，请靠近对方再试")
+            listener?.onError("连接超时，请确认对方房间仍在，并靠近后重试")
             close()
         }
     }
@@ -74,7 +76,8 @@ class JoinRadio(
             listener?.onError("请先开启蓝牙")
             return
         }
-        main.postDelayed(timeout, 8_000)
+        main.postDelayed(timeout, 20_000)
+        listener?.onStage("正在连接…")
         val connection = runCatching {
             device.connectGatt(appContext, false, callback, BluetoothDevice.TRANSPORT_LE)
         }.getOrNull()
@@ -102,7 +105,8 @@ class JoinRadio(
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             main.post {
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
-                    runCatching { gatt.discoverServices() }
+                    listener?.onStage("已连接，正在发现服务…")
+                    discoverServices(gatt)
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     if (!notified && !closed) {
                         closed = true
@@ -135,7 +139,6 @@ class JoinRadio(
                     return@post
                 }
                 runCatching { gatt.setCharacteristicNotification(tx, true) }
-                runCatching { gatt.requestMtu(BleUuids.PREFERRED_MTU) }
                 val cccd = tx.getDescriptor(BleUuids.CCCD)
                 if (cccd != null) {
                     if (android.os.Build.VERSION.SDK_INT >= 33) {
@@ -155,9 +158,20 @@ class JoinRadio(
                 val clientLink = ClientLink(gatt, rx)
                 clientLink.peerId = hello.deviceId
                 link = clientLink
-                main.postDelayed({
-                    if (!closed && !notified) clientLink.send(guest.helloFrame())
-                }, 120)
+                listener?.onStage("已发现服务，正在握手…")
+                // Do not race the descriptor write: send HELLO on its callback,
+                // and keep a timed fallback plus periodic retries.
+                main.postDelayed({ sendHello() }, 1_200)
+            }
+        }
+
+        override fun onDescriptorWrite(
+            gatt: BluetoothGatt,
+            descriptor: BluetoothGattDescriptor,
+            status: Int,
+        ) {
+            main.post {
+                if (status == BluetoothGatt.GATT_SUCCESS) sendHello()
             }
         }
 
@@ -188,6 +202,28 @@ class JoinRadio(
 
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
             main.post { link?.updateMtu(mtu) }
+        }
+    }
+
+    private var discoveryTries = 0
+
+    private fun discoverServices(gatt: BluetoothGatt) {
+        val ok = runCatching { gatt.discoverServices() }.getOrDefault(false)
+        if (!ok && discoveryTries < 3) {
+            discoveryTries++
+            main.postDelayed({ discoverServices(gatt) }, 400)
+        }
+    }
+
+    /** Sends HELLO and retries until accepted; the host treats a duplicate HELLO as a rejoin. */
+    private fun sendHello() {
+        if (closed || notified) return
+        val active = link ?: return
+        active.send(guest.helloFrame())
+        if (helloAttempts == 0) listener?.onStage("正在等待房主确认…")
+        helloAttempts++
+        if (helloAttempts in 1..7) {
+            main.postDelayed({ sendHello() }, 2_000)
         }
     }
 
@@ -235,6 +271,9 @@ class JoinRadio(
                     notified = true
                     main.removeCallbacks(timeout)
                     listener?.onAccepted(ack, guest.members)
+                    main.postDelayed({
+                        runCatching { gatt?.requestMtu(BleUuids.PREFERRED_MTU) }
+                    }, 300)
                 } else {
                     listener?.onMembers(guest.members)
                 }

@@ -157,6 +157,11 @@ class ScanFragment : Fragment() {
                     }
                 }
                 launch {
+                    manager.joinStage.collect { stage ->
+                        if (stage != null) status.text = stage
+                    }
+                }
+                launch {
                     manager.joinState.collect { state ->
                         when (state) {
                             is RoomManager.JoinState.Joined -> {

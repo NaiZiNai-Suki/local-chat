@@ -248,21 +248,25 @@ class HostRadio(
     }
 
     private fun handle(link: ServerLink, frame: Frame) {
+        // Reassemble first: HELLO is larger than one 20-byte chunk on default MTU,
+        // so the peer is still unknown when its first fragment arrives.
+        val logical = if (frame.total > 1) {
+            val key = if (link.peerId != 0) link.peerId else frame.src
+            val payload = reassemblers.getOrPut(key) { Reassembler() }.add(frame) ?: return
+            Frame(frame.type, frame.src, frame.dst, frame.msgId, 0, 1, payload)
+        } else {
+            frame
+        }
+
         if (link.peerId == 0) {
-            if (frame.type != MsgType.HELLO) return
-            val hello = runCatching { ProtocolCodec.Hello.decode(frame.payload) }.getOrNull()
+            if (logical.type != MsgType.HELLO) return
+            val hello = runCatching { ProtocolCodec.Hello.decode(logical.payload) }.getOrNull()
                 ?: return
             link.peerId = hello.deviceId
             byPeer[hello.deviceId] = link
             reassemblers.putIfAbsent(hello.deviceId, Reassembler())
         }
         val peer = link.peerId
-        val logical = if (frame.total > 1) {
-            val payload = reassemblers.getOrPut(peer) { Reassembler() }.add(frame) ?: return
-            Frame(frame.type, frame.src, frame.dst, frame.msgId, 0, 1, payload)
-        } else {
-            frame
-        }
 
         val out = session.onFrame(peer, logical)
         out.forEach { route(it) }

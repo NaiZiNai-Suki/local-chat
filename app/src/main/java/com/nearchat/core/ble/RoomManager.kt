@@ -62,6 +62,9 @@ class RoomManager(
     val results = MutableStateFlow<List<FoundRoom>>(emptyList())
     val scanError = MutableStateFlow<String?>(null)
     val joinState = MutableStateFlow<JoinState>(JoinState.Idle)
+
+    /** Human-readable stage of the in-progress join, e.g. "已连接，正在发现服务…". */
+    val joinStage = MutableStateFlow<String?>(null)
     val hosting = MutableStateFlow(false)
     val hostError = MutableStateFlow<String?>(null)
     val linkLost = MutableStateFlow(false)
@@ -248,6 +251,7 @@ class RoomManager(
         reconnectAttempt = 0
         val passHash = if (passcode.isEmpty()) 0 else passcode.hashCode()
         joinState.value = JoinState.Connecting(foundRoom.advert.name)
+        joinStage.value = "正在连接…"
         val hello = ProtocolCodec.Hello(
             version = 1,
             deviceId = prefs.deviceId.hashCode(),
@@ -279,6 +283,7 @@ class RoomManager(
                         linkLost.value = false
                         reconnectAttempt = 0
                         joinState.value = JoinState.Joined(roomId, ack.mode == 1)
+                        joinStage.value = null
                         RoomService.start(appContext, ack.roomName.ifBlank { foundRoom.advert.name })
                         if (ack.mode != 1) startMesh(foundRoom, passHash)
                     }
@@ -286,7 +291,12 @@ class RoomManager(
             }
 
             override fun onRejected(code: Int) {
+                joinStage.value = null
                 joinState.value = JoinState.Failed(messageFor(code))
+            }
+
+            override fun onStage(stage: String) {
+                joinStage.value = stage
             }
 
             override fun onMembers(members: List<ProtocolCodec.MemberInfo>) {
@@ -295,12 +305,14 @@ class RoomManager(
             }
 
             override fun onError(message: String) {
+                joinStage.value = null
                 if (joinState.value is JoinState.Connecting) {
                     joinState.value = JoinState.Failed(message)
                 }
             }
 
             override fun onClosed() {
+                joinStage.value = null
                 if (joinState.value is JoinState.Connecting) {
                     joinState.value = JoinState.Failed("连接已断开")
                 }
