@@ -228,6 +228,10 @@ class ChatRepository(
         db.roomDao().incrementUnread(roomId)
     }
 
+    suspend fun markMemberOffline(roomId: String, deviceId: String) {
+        db.memberDao().setOnline(roomId, deviceId, false, clock())
+    }
+
     suspend fun saveDraft(conversationId: String, text: String) {
         if (text.isBlank()) {
             db.draftDao().delete(conversationId)

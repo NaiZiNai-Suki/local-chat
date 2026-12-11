@@ -182,6 +182,22 @@ class ChatFragment : Fragment() {
         }
 
         viewLifecycleOwner.lifecycleScope.launch {
+            roomManager.roomEnded.collect { ended ->
+                if (!ended) return@collect
+                roomManager.clearRoomEnded()
+                com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+                    .setTitle("房间已结束")
+                    .setMessage("房主已经解散房间。")
+                    .setCancelable(false)
+                    .setPositiveButton("回到首页") { _, _ ->
+                        (requireActivity() as com.nearchat.core.nav.NavigationHost)
+                            .navigator.start(com.nearchat.core.nav.Screen.Home)
+                    }
+                    .show()
+            }
+        }
+
+        viewLifecycleOwner.lifecycleScope.launch {
             repo.observeMembers(roomId).collect { list ->
                 members = list
                 renderHeader()

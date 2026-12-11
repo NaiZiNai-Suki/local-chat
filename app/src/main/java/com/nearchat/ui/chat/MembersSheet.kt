@@ -170,7 +170,12 @@ class MembersSheet : BottomSheetDialogFragment() {
             .setMessage(message)
             .setPositiveButton(if (selfIsHost) "解散" else "退出") { _, _ ->
                 viewLifecycleOwner.lifecycleScope.launch {
-                    context.appContainer.chatRepository.leaveRoom(roomId)
+                    val container = context.appContainer
+                    if (selfIsHost) {
+                        container.roomManager.dissolveRoom(roomId)
+                    } else {
+                        container.chatRepository.leaveRoom(roomId)
+                    }
                     dismiss()
                     (requireActivity() as NavigationHost).navigator.start(Screen.Home)
                 }

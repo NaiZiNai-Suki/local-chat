@@ -17,7 +17,10 @@ import com.nearchat.data.prefs.SettingsStore
 import com.nearchat.data.repo.ChatRepository
 import com.nearchat.net.AdvertCodec
 import com.nearchat.net.ProtocolCodec
+import com.nearchat.core.AppVisibility
+import com.nearchat.core.service.RoomService
 import com.nearchat.net.RoomAdvert
+import com.nearchat.notify.Notifications
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,6 +61,9 @@ class RoomManager(
     val hosting = MutableStateFlow(false)
     val linkLost = MutableStateFlow(false)
 
+    /** Set when the host dissolved the room; the chat screen returns home. */
+    val roomEnded = MutableStateFlow(false)
+
     private var lastJoin: Pair<FoundRoom, String>? = null
     private var reconnectAttempt = 0
     private var reconnectRunnable: Runnable? = null
@@ -69,8 +75,13 @@ class RoomManager(
     private val found = LinkedHashMap<String, FoundRoom>()
     private var hostRadio: HostRadio? = null
     private var joinRadio: JoinRadio? = null
+    private var memberRadio: MemberRadio? = null
+    private var joinedRoomKey: Int = 0
+    private val seenIncoming = LinkedHashSet<String>()
+    private var localMsgSeq = 1
     private var hostedRoom: RoomEntity? = null
     private var joinedRoomId: String? = null
+    private var joinedHostProto: Int = 0
     private var scannerCallback: ScanCallback? = null
 
     private class PendingPrivate(
@@ -197,12 +208,12 @@ class RoomManager(
                 scanError.value = message
             }
 
-            override fun onText(from: Int, text: String) {
-                onIncomingText(hostedRoom?.id, from, text)
+            override fun onText(from: Int, text: String, msgId: Int) {
+                onIncomingText(hostedRoom?.id, from, text, msgId)
             }
 
             override fun onPrivate(from: Int, text: String, msgId: Int) {
-                onIncomingPrivate(hostedRoom?.id, from, text)
+                onIncomingPrivate(hostedRoom?.id, from, text, msgId)
             }
 
             override fun onPrivateAck(msgId: Int, code: Int) {
@@ -210,6 +221,7 @@ class RoomManager(
             }
         }
         radio.start()
+        RoomService.start(appContext, room.name)
     }
 
     // ----------------------------------------------------------------- joining
@@ -237,6 +249,8 @@ class RoomManager(
                 members: List<ProtocolCodec.MemberInfo>,
             ) {
                 val roomId = localRoomId(foundRoom.advert.roomId)
+                joinedRoomKey = foundRoom.advert.roomId
+                joinedHostProto = ack.hostId
                 scope.launch(Dispatchers.IO) {
                     repo.ensureRoom(
                         id = roomId,
@@ -250,6 +264,8 @@ class RoomManager(
                         linkLost.value = false
                         reconnectAttempt = 0
                         joinState.value = JoinState.Joined(roomId, ack.mode == 1)
+                        RoomService.start(appContext, ack.roomName.ifBlank { foundRoom.advert.name })
+                        if (ack.mode != 1) startMesh(foundRoom, passHash)
                     }
                 }
             }
@@ -274,17 +290,26 @@ class RoomManager(
                     joinState.value = JoinState.Failed("连接已断开")
                 }
                 if (joinedRoomId != null && !intentionalStop) {
-                    linkLost.value = true
-                    scheduleReconnect()
+                    if ((memberRadio?.connectedCount ?: 0) > 0) {
+                        linkLost.value = false
+                        markHostOffline()
+                    } else {
+                        linkLost.value = true
+                        scheduleReconnect()
+                    }
                 }
             }
 
-            override fun onText(from: Int, text: String) {
-                onIncomingText(joinedRoomId, from, text)
+            override fun onRoomClosed() {
+                endRoom()
+            }
+
+            override fun onText(from: Int, text: String, msgId: Int) {
+                onIncomingText(joinedRoomId, from, text, msgId)
             }
 
             override fun onPrivate(from: Int, text: String, msgId: Int) {
-                onIncomingPrivate(joinedRoomId, from, text)
+                onIncomingPrivate(joinedRoomId, from, text, msgId)
             }
 
             override fun onPrivateAck(msgId: Int, code: Int) {
@@ -296,6 +321,50 @@ class RoomManager(
 
     fun resetJoinState() {
         joinState.value = JoinState.Idle
+    }
+
+    fun clearRoomEnded() {
+        roomEnded.value = false
+    }
+
+    /** Ends a joined direct room because the host left (mesh keeps working before this). */
+    private fun endRoom() {
+        val roomId = joinedRoomId ?: return
+        intentionalStop = true
+        linkLost.value = false
+        joinedRoomId = null
+        joinedHostProto = 0
+        reconnectRunnable?.let(main::removeCallbacks)
+        reconnectRunnable = null
+        joinRadio?.close()
+        joinRadio = null
+        memberRadio?.stop()
+        memberRadio = null
+        joinState.value = JoinState.Idle
+        roomEnded.value = true
+        RoomService.stop(appContext)
+        scope.launch(Dispatchers.IO) { repo.leaveRoom(roomId) }
+    }
+
+    /** Host dissolves the room: every guest receives ROOM_CLOSE, then the room is dropped. */
+    fun dissolveRoom(roomId: String) {
+        intentionalStop = true
+        linkLost.value = false
+        hostRadio?.dissolve()
+        hostRadio = null
+        hosting.value = false
+        hostedRoom = null
+        memberRadio?.stop()
+        memberRadio = null
+        RoomService.stop(appContext)
+        scope.launch(Dispatchers.IO) { repo.leaveRoom(roomId) }
+    }
+
+    private fun markHostOffline() {
+        val roomId = joinedRoomId ?: return
+        val host = joinedHostProto
+        if (host == 0) return
+        scope.launch(Dispatchers.IO) { repo.markMemberOffline(roomId, "p$host") }
     }
 
     /** Reconnects to the last room; used by the banner and its retry button. */
@@ -320,11 +389,18 @@ class RoomManager(
         main.postDelayed(runnable, wait)
     }
 
-    /** Sends a group text: persists locally, then hands it to the radio. */
+    /** Sends a group text: persists locally, then hands it to every available transport. */
     fun sendText(roomId: String, conversationId: String, text: String) {
         val body = text.trim().take(1000)
         if (body.isEmpty()) return
-        val handedOff = hostRadio?.sendGroupText(body) ?: joinRadio?.sendGroupText(body) ?: false
+        val msgId = localMsgSeq++
+        val meshOk = memberRadio?.sendGroupText(body, msgId) ?: false
+        val relayOk = when {
+            hostRadio != null -> hostRadio!!.sendGroupText(body, msgId)
+            joinRadio != null -> joinRadio!!.sendGroupText(body, msgId)
+            else -> false
+        }
+        val handedOff = meshOk || relayOk
         scope.launch(Dispatchers.IO) {
             repo.sendText(
                 roomId = roomId,
@@ -342,13 +418,34 @@ class RoomManager(
         if (body.isEmpty()) return
         val dst = peerDeviceId.removePrefix("p").toIntOrNull()
         val conversationId = privateConversationId(roomId, peerDeviceId)
-        if (dst == null || (hostRadio == null && joinRadio == null)) {
+        if (dst == null) {
             scope.launch(Dispatchers.IO) {
                 repo.sendText(roomId, conversationId, body, true, MessageStatus.FAILED)
             }
             return
         }
-        val msgId = hostRadio?.sendPrivate(body, dst) ?: joinRadio!!.sendPrivate(body, dst)
+        val msgId = localMsgSeq++
+        val relayHost = hostRadio
+        val relayGuest = joinRadio?.takeIf { it.connected }
+        val mesh = memberRadio
+        val sent = when {
+            relayHost != null -> {
+                relayHost.sendPrivate(body, dst, msgId)
+                true
+            }
+            relayGuest != null -> {
+                relayGuest.sendPrivate(body, dst, msgId)
+                true
+            }
+            mesh != null -> mesh.sendPrivate(body, dst, msgId) != null
+            else -> false
+        }
+        if (!sent) {
+            scope.launch(Dispatchers.IO) {
+                repo.sendText(roomId, conversationId, body, true, MessageStatus.FAILED)
+            }
+            return
+        }
         val pending = PendingPrivate(dst, body)
         pendingPrivate[msgId] = pending
         scope.launch(Dispatchers.IO) {
@@ -385,6 +482,7 @@ class RoomManager(
         }
         hostRadio?.resendPrivate(msgId, pending.dstId, pending.text)
             ?: joinRadio?.resendPrivate(msgId, pending.dstId, pending.text)
+            ?: memberRadio?.resendPrivate(msgId, pending.dstId, pending.text)
         schedulePrivateTimeout(msgId)
     }
 
@@ -403,10 +501,10 @@ class RoomManager(
         }
     }
 
-    private fun onIncomingPrivate(roomId: String?, srcId: Int, text: String) {
+    private fun onIncomingPrivate(roomId: String?, srcId: Int, text: String, msgId: Int) {
         val id = roomId ?: return
         val body = text.trim()
-        if (body.isEmpty()) return
+        if (body.isEmpty() || isDuplicate(srcId, msgId)) return
         scope.launch(Dispatchers.IO) {
             val deviceId = if (srcId == prefs.deviceId.hashCode()) prefs.deviceId else "p$srcId"
             val name = repo.members(id).firstOrNull { it.deviceId == deviceId }?.name ?: "成员"
@@ -418,23 +516,80 @@ class RoomManager(
                 privateConversationId(id, deviceId),
             )
             repo.bumpMemberUnread(id, deviceId)
+            notifyIfBackground(id, deviceId, name, body)
         }
     }
 
-    private fun onIncomingText(roomId: String?, srcId: Int, text: String) {
+    private fun onIncomingText(roomId: String?, srcId: Int, text: String, msgId: Int) {
         val id = roomId ?: return
         val body = text.trim()
-        if (body.isEmpty()) return
+        if (body.isEmpty() || isDuplicate(srcId, msgId)) return
         scope.launch(Dispatchers.IO) {
             val deviceId = if (srcId == prefs.deviceId.hashCode()) prefs.deviceId else "p$srcId"
             val name = repo.members(id).firstOrNull { it.deviceId == deviceId }?.name ?: "成员"
             repo.addIncomingText(id, deviceId, name, body)
+            notifyIfBackground(id, null, repo.room(id)?.name ?: "近聊", body)
         }
+    }
+
+    private fun notifyIfBackground(roomId: String, peerId: String?, title: String, text: String) {
+        if (AppVisibility.visible) return
+        if (!Notifications.canNotify(appContext)) return
+        Notifications.showMessage(appContext, roomId, peerId, title, text)
+    }
+
+    private fun isDuplicate(srcId: Int, msgId: Int): Boolean {
+        val key = "$srcId:$msgId"
+        if (!seenIncoming.add(key)) return true
+        if (seenIncoming.size > 512) seenIncoming.remove(seenIncoming.first())
+        return false
+    }
+
+    /** Starts the peer-to-peer links used by a direct room. */
+    private fun startMesh(foundRoom: FoundRoom, passHash: Int) {
+        memberRadio?.stop()
+        val radio = MemberRadio(
+            context = appContext,
+            selfId = prefs.deviceId.hashCode(),
+            selfName = prefs.nickname,
+            selfAvatar = prefs.avatarColor,
+            roomKey = foundRoom.advert.roomId,
+            passHash = passHash,
+        )
+        memberRadio = radio
+        radio.listener = object : MemberRadio.Listener {
+            override fun onMembers(members: List<ProtocolCodec.MemberInfo>) {
+                val roomId = joinedRoomId ?: return
+                scope.launch(Dispatchers.IO) { syncRoster(roomId, members, announce = true) }
+            }
+
+            override fun onText(from: Int, text: String, msgId: Int) {
+                onIncomingText(joinedRoomId, from, text, msgId)
+            }
+
+            override fun onPrivate(from: Int, text: String, msgId: Int) {
+                onIncomingPrivate(joinedRoomId, from, text, msgId)
+            }
+
+            override fun onPrivateAck(msgId: Int, code: Int) {
+                handlePrivateAck(msgId, code)
+            }
+
+            override fun onError(message: String) {
+                // Direct links are best effort; the host relay keeps the room usable.
+            }
+
+            override fun onLinksChanged(count: Int) {
+                if (count > 0 && linkLost.value) linkLost.value = false
+            }
+        }
+        radio.start()
     }
 
     fun stop() {
         stopScan()
         intentionalStop = true
+        RoomService.stop(appContext)
         reconnectRunnable?.let(main::removeCallbacks)
         reconnectRunnable = null
         linkLost.value = false
@@ -445,6 +600,10 @@ class RoomManager(
         hosting.value = false
         joinRadio?.close()
         joinRadio = null
+        memberRadio?.stop()
+        memberRadio = null
+        seenIncoming.clear()
+        joinedRoomKey = 0
         hostedRoom = null
     }
 

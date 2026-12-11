@@ -20,6 +20,10 @@ class GuestSession(private val hello: ProtocolCodec.Hello) {
     var closed: Boolean = false
         private set
 
+    /** True when the host explicitly dissolved the room (as opposed to a broken link). */
+    var roomClosed: Boolean = false
+        private set
+
     private var nextMsgId = 1
     private val incoming = ArrayList<Frame>()
     private val acked = ArrayList<Pair<Int, Int>>()
@@ -53,7 +57,7 @@ class GuestSession(private val hello: ProtocolCodec.Hello) {
         MsgType.HELLO_ACK -> {
             val ack = try {
                 ProtocolCodec.HelloAck.decode(frame.payload)
-            } catch (error: IllegalArgumentException) {
+            } catch (error: Exception) {
                 null
             }
             if (ack != null) {
@@ -65,7 +69,7 @@ class GuestSession(private val hello: ProtocolCodec.Hello) {
         MsgType.MEMBER_LIST -> {
             members = try {
                 ProtocolCodec.MemberList.decode(frame.payload)
-            } catch (error: IllegalArgumentException) {
+            } catch (error: Exception) {
                 members
             }
             emptyList()
@@ -92,6 +96,7 @@ class GuestSession(private val hello: ProtocolCodec.Hello) {
         )
         MsgType.ROOM_CLOSE -> {
             closed = true
+            roomClosed = true
             emptyList()
         }
         else -> emptyList()

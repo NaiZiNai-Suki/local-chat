@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.nearchat.net.AckCode
+import com.nearchat.net.Frame
 import com.nearchat.net.FrameCodec
 import com.nearchat.net.MsgType
 import com.nearchat.net.ProtocolCodec
@@ -34,7 +35,8 @@ class JoinRadio(
         fun onMembers(members: List<ProtocolCodec.MemberInfo>)
         fun onError(message: String)
         fun onClosed()
-        fun onText(from: Int, text: String) {}
+        fun onRoomClosed() {}
+        fun onText(from: Int, text: String, msgId: Int) {}
         fun onPrivate(from: Int, text: String, msgId: Int) {}
         fun onPrivateAck(msgId: Int, code: Int) {}
     }
@@ -51,6 +53,7 @@ class JoinRadio(
     private var buffer = ByteArray(0)
     private var notified = false
     private var closed = false
+    private var roomEndedNotice = false
 
     private val timeout = Runnable {
         if (!notified) {
@@ -195,7 +198,7 @@ class JoinRadio(
             if (incoming.type == MsgType.PRIVATE) {
                 listener?.onPrivate(incoming.src, text, incoming.msgId)
             } else {
-                listener?.onText(incoming.src, text)
+                listener?.onText(incoming.src, text, incoming.msgId)
             }
         }
         guest.drainAcks().forEach { (msgId, code) -> listener?.onPrivateAck(msgId, code) }
@@ -221,6 +224,10 @@ class JoinRadio(
         } else if (guest.members.isNotEmpty()) {
             listener?.onMembers(guest.members)
         }
+        if (guest.roomClosed && !roomEndedNotice) {
+            roomEndedNotice = true
+            listener?.onRoomClosed()
+        }
         if (guest.closed && !closed) {
             main.postDelayed({ close() }, 200)
         }
@@ -228,14 +235,6 @@ class JoinRadio(
 
     fun send(frame: com.nearchat.net.Frame) {
         link?.send(frame)
-    }
-
-    /** Sends one private frame to [dstId]; returns its message id. */
-    fun sendPrivate(text: String, dstId: Int): Int {
-        val msgId = textSeq++
-        val payload = text.toByteArray(Charsets.UTF_8)
-        link?.send(com.nearchat.net.Frame(MsgType.PRIVATE, hello.deviceId, dstId, msgId, 0, 1, payload))
-        return msgId
     }
 
     fun resendPrivate(msgId: Int, dstId: Int, text: String) {
@@ -248,11 +247,16 @@ class JoinRadio(
     private var textSeq = 1_000
 
     /** Sends one group text frame to the host, which relays it to the room. */
-    fun sendGroupText(text: String): Boolean {
+    fun sendGroupText(text: String, msgId: Int): Boolean {
         val payload = text.toByteArray(Charsets.UTF_8)
         if (payload.size > 255 * BleUuids.MAX_CHUNK) return false
         val active = link ?: return false
-        active.send(com.nearchat.net.Frame(MsgType.TEXT, hello.deviceId, 0, textSeq++, 0, 1, payload))
+        active.send(com.nearchat.net.Frame(MsgType.TEXT, hello.deviceId, 0, msgId, 0, 1, payload))
         return true
+    }
+
+    fun sendPrivate(text: String, dstId: Int, msgId: Int): Int {
+        link?.send(Frame(MsgType.PRIVATE, hello.deviceId, dstId, msgId, 0, 1, text.toByteArray(Charsets.UTF_8)))
+        return msgId
     }
 }

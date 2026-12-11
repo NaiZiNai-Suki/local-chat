@@ -20,7 +20,7 @@ sealed interface SessionEvent {
     data class Joined(val member: ProtocolCodec.MemberInfo) : SessionEvent
     data class Left(val member: ProtocolCodec.MemberInfo, val reason: String) : SessionEvent
     data class Rejected(val peer: Int, val code: Int) : SessionEvent
-    data class Text(val from: Int, val payload: ByteArray) : SessionEvent
+    data class Text(val from: Int, val msgId: Int, val payload: ByteArray) : SessionEvent
     data class Private(val from: Int, val msgId: Int, val payload: ByteArray) : SessionEvent
     data class PrivateAck(val msgId: Int, val code: Int) : SessionEvent
 }
@@ -91,7 +91,7 @@ class HostSession(
     private fun onHello(from: Int, frame: Frame): List<Frame> {
         val hello = try {
             ProtocolCodec.Hello.decode(frame.payload)
-        } catch (error: IllegalArgumentException) {
+        } catch (error: Exception) {
             return listOf(ack(from, AckCode.VERSION))
         }
 
@@ -133,7 +133,7 @@ class HostSession(
 
     private fun onText(from: Int, frame: Frame): List<Frame> {
         if (members[from] == null || isDuplicate(from, frame.msgId)) return emptyList()
-        pendingEvents.add(SessionEvent.Text(from, frame.payload))
+        pendingEvents.add(SessionEvent.Text(from, frame.msgId, frame.payload))
         // Relay the original sender id and message id so receivers can dedupe.
         return members.keys
             .filter { it != from && it != config.host.id }

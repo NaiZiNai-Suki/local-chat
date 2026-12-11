@@ -47,7 +47,7 @@ class HostRadio(
     interface Listener {
         fun onMembers(members: List<ProtocolCodec.MemberInfo>)
         fun onError(message: String)
-        fun onText(from: Int, text: String) {}
+        fun onText(from: Int, text: String, msgId: Int) {}
         fun onPrivate(from: Int, text: String, msgId: Int) {}
         fun onPrivateAck(msgId: Int, code: Int) {}
     }
@@ -280,7 +280,7 @@ class HostRadio(
                     }, 300)
                 }
                 is SessionEvent.Text -> {
-                    listener?.onText(event.from, String(event.payload, Charsets.UTF_8))
+                    listener?.onText(event.from, String(event.payload, Charsets.UTF_8), event.msgId)
                 }
                 is SessionEvent.Private -> {
                     listener?.onPrivate(
@@ -380,8 +380,7 @@ class HostRadio(
     }
 
     /** Sends one private frame to [dstId]; returns its message id. */
-    fun sendPrivate(text: String, dstId: Int): Int {
-        val msgId = msgSeq++
+    fun sendPrivate(text: String, dstId: Int, msgId: Int): Int {
         val payload = text.toByteArray(Charsets.UTF_8)
         byPeer[dstId]?.send(Frame(MsgType.PRIVATE, selfId, dstId, msgId, 0, 1, payload))
         return msgId
@@ -394,11 +393,18 @@ class HostRadio(
 
     val connectedCount: Int get() = byPeer.size
 
+    /** Tells every member that the room is over, then closes the server. */
+    fun dissolve() {
+        val frame = Frame(MsgType.ROOM_CLOSE, selfId, 0, msgSeq++, 0, 1, ByteArray(0))
+        byPeer.values.toList().forEach { it.send(frame) }
+        main.postDelayed({ stop() }, 300)
+    }
+
     /** Sends one group text frame to every connected member. */
-    fun sendGroupText(text: String): Boolean {
+    fun sendGroupText(text: String, msgId: Int): Boolean {
         val payload = text.toByteArray(Charsets.UTF_8)
         if (payload.size > 255 * BleUuids.MAX_CHUNK) return false
-        val frame = Frame(MsgType.TEXT, selfId, 0, msgSeq++, 0, 1, payload)
+        val frame = Frame(MsgType.TEXT, selfId, 0, msgId, 0, 1, payload)
         byPeer.values.toList().forEach { it.send(frame) }
         return true
     }
