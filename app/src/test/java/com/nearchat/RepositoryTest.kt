@@ -131,4 +131,33 @@ class RepositoryTest {
         val afterRead = repo.members(room.id).first { it.deviceId == "p7" }
         assertEquals(0, afterRead.unreadCount)
     }
+
+    @Test
+    fun mergeMeshMembersKeepsHostAndMarksMissingGuestsOffline() = runBlocking {
+        val room = repo.createRoom("周末爬山", RoomMode.DIRECT, null)
+        val hostId = repo.members(room.id).first { it.isHost }.deviceId
+        repo.addMember(room.id, "p7", "小雨", 1)
+        repo.addMember(room.id, "p8", "老王", 2)
+
+        repo.mergeMeshMembers(
+            roomId = room.id,
+            rows = listOf(
+                com.nearchat.data.db.MemberEntity(
+                    roomId = room.id,
+                    deviceId = "p7",
+                    name = "小雨",
+                    avatarColor = 1,
+                    isHost = false,
+                    online = true,
+                    lastSeenAt = 1L,
+                )
+            ),
+            keepDeviceIds = setOf(hostId),
+        )
+
+        val members = repo.members(room.id).associateBy { it.deviceId }
+        assertTrue(members.getValue(hostId).online)
+        assertTrue(members.getValue("p7").online)
+        assertTrue(!members.getValue("p8").online)
+    }
 }

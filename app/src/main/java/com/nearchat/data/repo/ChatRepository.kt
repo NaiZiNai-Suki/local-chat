@@ -232,6 +232,24 @@ class ChatRepository(
         db.memberDao().setOnline(roomId, deviceId, false, clock())
     }
 
+    /**
+     * Merges a peer-to-peer roster (which never contains the host) into the stored room:
+     * upserts the listed members and marks everyone else offline instead of deleting them.
+     */
+    suspend fun mergeMeshMembers(
+        roomId: String,
+        rows: List<com.nearchat.data.db.MemberEntity>,
+        keepDeviceIds: Set<String>,
+    ) {
+        db.withTransaction {
+            db.memberDao().upsertAll(rows)
+            val listed = rows.map { it.deviceId }.toSet()
+            db.memberDao().members(roomId)
+                .filter { it.deviceId !in listed && it.deviceId !in keepDeviceIds && it.online }
+                .forEach { db.memberDao().setOnline(roomId, it.deviceId, false, clock()) }
+        }
+    }
+
     suspend fun saveDraft(conversationId: String, text: String) {
         if (text.isBlank()) {
             db.draftDao().delete(conversationId)

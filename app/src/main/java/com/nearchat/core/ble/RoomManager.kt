@@ -560,7 +560,14 @@ class RoomManager(
         radio.listener = object : MemberRadio.Listener {
             override fun onMembers(members: List<ProtocolCodec.MemberInfo>) {
                 val roomId = joinedRoomId ?: return
-                scope.launch(Dispatchers.IO) { syncRoster(roomId, members, announce = true) }
+                val hostId = if (joinedHostProto != 0) "p$joinedHostProto" else ""
+                scope.launch(Dispatchers.IO) {
+                    repo.mergeMeshMembers(
+                        roomId,
+                        members.map { toEntity(roomId, it) },
+                        keepDeviceIds = setOf(prefs.deviceId, hostId),
+                    )
+                }
             }
 
             override fun onText(from: Int, text: String, msgId: Int) {
