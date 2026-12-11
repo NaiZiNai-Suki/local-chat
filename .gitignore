@@ -7,6 +7,7 @@ captures/
 .externalNativeBuild/
 .cxx/
 *.apk
+!dist/*.apk
 app/build/
 
 hs_err_pid*.log
