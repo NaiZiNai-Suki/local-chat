@@ -1,0 +1,493 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>近聊 · 页面结构与交互设计</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#07090C;color:#E8EEF5;font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+  .page{width:1180px;margin:0 auto;padding:46px 40px 64px}
+  header .kicker{font-size:11px;letter-spacing:4px;color:#4C9AFF;font-weight:600}
+  h1{font-size:32px;margin:12px 0 10px;letter-spacing:.5px}
+  .sub{color:#93A1B0;font-size:13px;line-height:1.7}
+  .meta{display:flex;gap:8px;margin-top:18px;flex-wrap:wrap}
+  .tag{font-size:11px;color:#93A1B0;border:1px solid #222B37;background:#0D1117;padding:5px 11px;border-radius:20px}
+  h2{font-size:17px;color:#C9D5E2;margin:46px 0 18px;display:flex;align-items:center;gap:10px;font-weight:600}
+  h2::before{content:"";width:20px;height:2px;background:#4C9AFF;border-radius:2px}
+  h2 em{font-style:normal;font-size:11px;color:#5C6A78;font-weight:400;letter-spacing:1px}
+  .flow{background:#0B0F14;border:1px solid #1B2330;border-radius:14px;padding:16px 18px;margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .flow .fl{font-size:11px;color:#5C6A78;width:66px;flex:none;letter-spacing:1px}
+  .chip{font-size:12px;padding:6px 12px;border-radius:8px;background:#141B24;border:1px solid #232E3C;color:#C9D5E2;white-space:nowrap}
+  .chip.acc{border-color:#2F6FEB;background:#12233D;color:#9CC4FF}
+  .chip.dim{color:#5C6A78;border-style:dashed;background:transparent}
+  .ar{color:#3F6FB5;font-size:12px}
+  .cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px}
+  .card{background:#0B0F14;border:1px solid #1B2330;border-radius:12px;padding:14px 16px}
+  .card b{display:block;font-size:13px;margin-bottom:5px;color:#C9D5E2}
+  .card span{font-size:11px;color:#64717F;line-height:1.6}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:36px 24px;margin-top:10px}
+  .cell{display:flex;flex-direction:column;align-items:center;gap:13px}
+  .watch{position:relative;width:300px;height:300px;border-radius:50%;padding:9px;
+    background:conic-gradient(from 210deg,#3D434B,#14171B,#2C3239,#0F1215,#3A4048);
+    box-shadow:0 22px 48px rgba(0,0,0,.65),0 0 0 1px rgba(255,255,255,.05),inset 0 0 0 1px rgba(255,255,255,.04)}
+  .watch::after{content:"";position:absolute;right:-7px;top:120px;width:8px;height:40px;border-radius:3px;background:linear-gradient(180deg,#4A5158,#23272C);box-shadow:0 2px 6px rgba(0,0,0,.6)}
+  .screen{position:relative;width:100%;height:100%;border-radius:50%;overflow:hidden;background:#0E1116;
+    display:flex;flex-direction:column;padding:40px 48px 38px;font-size:13px;line-height:1.35}
+  .status{position:absolute;top:14px;left:0;right:0;text-align:center;font-size:9px;letter-spacing:.6px;color:#6B7885}
+  .status::before{content:"⌚ ";opacity:.0}
+  .h1{font-size:22px;font-weight:600;line-height:1.2;letter-spacing:.3px}
+  .h1.small{font-size:20px}
+  .topbar{display:flex;align-items:center;gap:8px;height:24px;flex:none;margin-bottom:6px}
+  .back{font-size:20px;line-height:1;color:#93A1B0;width:14px;flex:none}
+  .ttl{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .act{margin-left:auto;font-size:14px;color:#93A1B0}
+  .pill{margin-left:auto;font-size:9px;color:#9CC4FF;background:rgba(76,154,255,.12);border:1px solid rgba(76,154,255,.25);padding:3px 7px;border-radius:9px;flex:none}
+  .pill.dot{color:#FFB4B4;background:rgba(255,107,107,.12);border-color:rgba(255,107,107,.3)}
+  .btn{height:36px;width:172px;border-radius:18px;background:#2F6FEB;color:#fff;font-size:14px;font-weight:600;
+    display:flex;align-items:center;justify-content:center;margin:10px auto 0;border:0;flex:none;letter-spacing:.5px}
+  .btn.ghost{background:transparent;border:1px solid #35435A;color:#C9D5E2;font-weight:500}
+  .push{margin-top:auto}
+  .note{font-size:9px;color:#5C6A78;text-align:center;margin-top:9px;line-height:1.4}
+
+  /* P01 */
+  .perm{display:flex;align-items:center;gap:6px;height:40px;margin-top:7px;flex:none}
+  .pic{width:27px;height:27px;border-radius:8px;background:#1B2330;display:flex;align-items:center;justify-content:center;font-size:8px;color:#93A1B0;flex:none;font-weight:600}
+  .pic.ok{background:rgba(61,220,151,.12);color:#3DDC97}
+  .pic.warn{background:rgba(245,185,66,.12);color:#F5B942}
+  .pt{display:flex;flex-direction:column;line-height:1.3;min-width:0}
+  .pt b{font-size:13px;font-weight:500;white-space:nowrap}
+  .pt span{font-size:9px;color:#64717F;white-space:nowrap}
+  .ps{font-size:9px;color:#93A1B0;margin-left:auto;flex:none}
+  .ps.ok{color:#3DDC97}
+  .ps.warn{color:#F5B942}
+
+  /* P02 */
+  .center{align-items:center;text-align:center}
+  .avatar-lg{width:54px;height:54px;border-radius:50%;background:#F59E0B;color:#111;font-size:22px;font-weight:600;
+    display:flex;align-items:center;justify-content:center;margin:12px 0 10px}
+  .field{width:100%;height:33px;border-radius:10px;background:#171C23;border:1px solid #2F6FEB;padding:0 11px;
+    display:flex;align-items:center;font-size:13px;color:#E8EEF5;letter-spacing:.5px}
+  .caret{display:inline-block;width:1px;height:14px;background:#4C9AFF;margin-left:2px;vertical-align:-2px}
+  .dots{display:flex;gap:8px;margin:12px 0 2px}
+  .dots i{width:14px;height:14px;border-radius:50%;display:block}
+  .dots i.on{box-shadow:0 0 0 2px #0E1116,0 0 0 3.5px #4C9AFF}
+
+  /* P03 */
+  .homerow{display:flex;align-items:center;gap:7px;flex:none}
+  .av{width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:600;color:#111;flex:none}
+  .who{font-size:12px;color:#C9D5E2}
+  .gear{margin-left:auto;font-size:14px;color:#93A1B0}
+  .hero{font-size:30px;font-weight:700;letter-spacing:3px;margin-top:14px;text-align:center}
+  .slogan{font-size:9px;color:#64717F;text-align:center;letter-spacing:2px;margin-top:4px}
+  .pill-status{display:flex;align-items:center;justify-content:center;gap:5px;font-size:9px;color:#3DDC97;margin-top:8px}
+  .pill-status i{width:5px;height:5px;border-radius:50%;background:#3DDC97;display:block;box-shadow:0 0 6px #3DDC97}
+
+  /* P04/P05 shared */
+  .flabel{font-size:9px;color:#64717F;margin:7px 0 5px}
+  .switchrow{display:flex;align-items:center;justify-content:space-between;font-size:12px;height:30px}
+  .switch{width:36px;height:20px;border-radius:10px;background:#2A3441;position:relative;display:block}
+  .switch::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#8B98A5}
+  .switch.on{background:#2F6FEB}
+  .switch.on::after{left:18px;background:#fff}
+  .seg{display:flex;background:#171C23;border:1px solid #232E3C;border-radius:10px;padding:2px;margin-top:5px}
+  .seg span{flex:1;text-align:center;font-size:11px;padding:4px 0;border-radius:8px;color:#93A1B0}
+  .seg span.on{background:#22355A;color:#9CC4FF;font-weight:600}
+  .hint2{font-size:9px;color:#64717F;margin-top:6px;line-height:1.45}
+  .room{display:flex;align-items:center;height:40px;border-bottom:1px solid #1A222D}
+  .room:last-of-type{border-bottom:0}
+  .rinfo{display:flex;flex-direction:column;line-height:1.3;min-width:0}
+  .rinfo b{font-size:12px;font-weight:500}
+  .rinfo span{font-size:9px;color:#64717F}
+  .sig{display:flex;align-items:flex-end;gap:2px;margin-left:auto;height:11px;flex:none}
+  .sig i{width:3px;background:#3DDC97;border-radius:1px;display:block}
+  .sig i:nth-child(1){height:4px}.sig i:nth-child(2){height:7px}.sig i:nth-child(3){height:11px}
+  .sig.s2 i{background:#F5B942}
+  .sig i.off{background:#2A3441}
+  .hint{font-size:9px;color:#5C6A78;text-align:center;margin-top:auto;line-height:1.4}
+
+  /* radar */
+  .radar{width:64px;height:64px;margin:2px auto 8px;position:relative;border-radius:50%;flex:none;
+    background:repeating-radial-gradient(circle,transparent 0 20px,rgba(76,154,255,.16) 21px 22px);
+    border:1px solid rgba(76,154,255,.2)}
+  .radar::before{content:"";position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle,rgba(76,154,255,.16),transparent 62%)}
+  .radar::after{content:"";position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 0deg,rgba(76,154,255,.45),transparent 95deg)}
+  .rdot{position:absolute;width:5px;height:5px;border-radius:50%;background:#4C9AFF;box-shadow:0 0 7px #4C9AFF;display:block}
+
+  /* chat */
+  .sys{text-align:center;font-size:8px;color:#5C6A78;margin:3px 0 7px;flex:none}
+  .msg{display:flex;gap:6px;align-items:flex-start;margin-bottom:4px;flex:none}
+  .msg.right{justify-content:flex-end;align-items:flex-end}
+  .av.sm{width:21px;height:21px;font-size:9px;margin-top:1px}
+  .nm{font-size:8px;color:#7C8894;margin-bottom:2px}
+  .bub{max-width:132px;background:#232C37;border-radius:12px 12px 12px 4px;padding:6px 9px;font-size:12px;line-height:1.35;word-break:break-word}
+  .bub.me{background:#2F6FEB;border-radius:12px 12px 4px 12px;color:#fff}
+  .tick{font-size:8px;color:#3DDC97;margin:0 0 2px 3px}
+  .fail{font-size:10px;color:#FF6B6B;font-weight:700;margin:0 0 2px 3px}
+  .inputbar{height:30px;border-radius:15px;background:#171C23;border:1px solid #263140;display:flex;align-items:center;
+    padding:0 12px;color:#5C6A78;font-size:11px;margin-top:auto;flex:none}
+  .inputbar.off{opacity:.55;color:#5C6A78}
+  .banner{height:22px;border-radius:7px;background:rgba(245,185,66,.12);border:1px solid rgba(245,185,66,.28);
+    color:#F5B942;font-size:9px;display:flex;align-items:center;justify-content:center;margin-bottom:2px;flex:none}
+
+  /* input overlay */
+  .send{font-size:12px;color:#4C9AFF;font-weight:600;margin-left:auto}
+  .textarea{min-height:54px;background:#171C23;border:1px solid #2A3441;border-radius:10px;padding:7px 8px;font-size:13px;line-height:1.4;margin-top:2px;flex:none}
+  .chips{display:flex;gap:2px;margin-top:6px;overflow:hidden;flex:none}
+  .chips span{font-size:9px;padding:4px 5px;border-radius:9px;background:#1B2330;border:1px solid #2A3441;color:#93A1B0;white-space:nowrap}
+  .ime{flex:1;margin-top:8px;border:1px dashed #2C3745;border-radius:14px;background:rgba(23,28,35,.5);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;text-align:center}
+  .ime b{font-size:10px;font-weight:500;color:#6C7B8B}
+  .ime span{font-size:8px;color:#4E5C6B}
+
+  /* member sheet */
+  .dim{opacity:.28;filter:blur(.4px);display:flex;flex-direction:column;flex:1}
+  .sheet{position:absolute;left:0;right:0;bottom:0;height:190px;background:#171C23;border-radius:18px 18px 0 0;
+    padding:12px 16px;box-shadow:0 -12px 30px rgba(0,0,0,.55);display:flex;flex-direction:column}
+  .sheet-title{font-size:11px;color:#93A1B0;margin-bottom:6px;display:flex;align-items:center;gap:5px;flex:none}
+  .sheet-title b{color:#E8EEF5;font-weight:600}
+  .mrow{display:flex;align-items:center;gap:7px;height:34px;flex:none}
+  .mi{display:flex;flex-direction:column;line-height:1.25;min-width:0}
+  .mi b{font-size:11px;font-weight:500}
+  .mi span{font-size:8px;color:#64717F}
+  .tag2{font-size:8px;color:#9CC4FF;background:rgba(76,154,255,.12);padding:2px 6px;border-radius:7px;margin-left:auto}
+  .unread{font-size:8px;color:#fff;background:#FF6B6B;min-width:14px;height:14px;border-radius:7px;display:flex;align-items:center;justify-content:center;margin-left:auto}
+  .exit{margin-top:auto;text-align:center;font-size:10px;color:#FF6B6B;padding:6px 0 2px;border-top:1px solid #222B37;flex:none}
+
+  /* settings */
+  .srow{display:flex;align-items:center;height:26px;border-bottom:1px solid #161D26;font-size:11px;flex:none}
+  .srow:last-child{border-bottom:0}
+  .sv{margin-left:auto;font-size:9px;color:#64717F}
+  .srow.danger{color:#FF6B6B;border-bottom:0}
+
+  /* passcode */
+  .pins{display:flex;gap:9px;justify-content:center;margin:10px 0 8px;flex:none}
+  .pins i{width:30px;height:32px;border-radius:8px;background:#171C23;border:1px solid #2A3441;display:block}
+  .pins i.fill{border-color:#4C9AFF;background:#12233D}
+  .keypad{display:grid;grid-template-columns:repeat(3,50px);gap:5px;justify-content:center;flex:none}
+  .keypad span{height:24px;border-radius:7px;background:#1B2430;display:flex;align-items:center;justify-content:center;font-size:12px;color:#C9D5E2}
+  .keypad span.blank{background:transparent}
+  .err{font-size:9px;color:#FF6B6B;text-align:center;margin-top:4px}
+
+  /* caption */
+  .cap{text-align:center;max-width:320px}
+  .cap b{color:#4C9AFF;font-size:11px;margin-right:6px;letter-spacing:1px}
+  .cap span{font-size:12px;color:#C9D5E2}
+  .cap em{display:block;font-style:normal;font-size:10px;color:#5C6A78;margin-top:4px;line-height:1.5}
+
+  footer{margin-top:56px;padding-top:18px;border-top:1px solid #1B2330;display:flex;justify-content:space-between;font-size:10px;color:#4E5A66}
+</style>
+</head>
+<body>
+<div class="page">
+
+<header>
+  <div class="kicker">NEARCHAT · WATCH UI</div>
+  <h1>近聊 · 页面结构与交互设计</h1>
+  <div class="sub">Android 8.0+ / armeabi-v7a / 200dp 圆屏 / 纯蓝牙直连 · 设计稿 v1.0</div>
+  <div class="meta">
+    <span class="tag">12 个核心界面</span>
+    <span class="tag">5 条主流程</span>
+    <span class="tag">深色主题</span>
+    <span class="tag">单房间 · 最多 6 台</span>
+    <span class="tag">文字 + 快捷短语</span>
+  </div>
+</header>
+
+<h2>01 页面地图 <em>PAGE MAP</em></h2>
+
+<div class="flow">
+  <span class="fl">首次启动</span>
+  <span class="chip">启动</span><span class="ar">→</span>
+  <span class="chip acc">P01 权限引导</span><span class="ar">→</span>
+  <span class="chip acc">P02 昵称头像</span><span class="ar">→</span>
+  <span class="chip acc">P03 首页</span>
+</div>
+<div class="flow">
+  <span class="fl">建房</span>
+  <span class="chip">P03 首页</span><span class="ar">→</span>
+  <span class="chip">P04 创建房间</span><span class="ar">→</span>
+  <span class="chip">P07 群聊 · 等待加入</span>
+</div>
+<div class="flow">
+  <span class="fl">加入</span>
+  <span class="chip">P03 首页</span><span class="ar">→</span>
+  <span class="chip">P05 扫描附近</span><span class="ar">→</span>
+  <span class="chip dim">P06 口令（按需）</span><span class="ar">→</span>
+  <span class="chip">P07 群聊</span>
+</div>
+<div class="flow">
+  <span class="fl">会话内</span>
+  <span class="chip">P07 群聊</span><span class="ar">→</span>
+  <span class="chip">O02 输入面板</span>
+  <span class="ar" style="margin-left:10px">/</span>
+  <span class="chip">O01 成员面板</span><span class="ar">→</span>
+  <span class="chip">P08 私聊</span>
+</div>
+<div class="flow">
+  <span class="fl">全局</span>
+  <span class="chip">P03 首页</span><span class="ar">/</span>
+  <span class="chip">P07 群聊</span><span class="ar">→</span>
+  <span class="chip">P09 设置</span>
+  <span class="ar" style="margin-left:10px">·</span>
+  <span class="chip dim">O03 消息菜单（长按）</span>
+  <span class="ar" style="margin-left:10px">·</span>
+  <span class="chip dim">O04 横幅 / Toast / 对话框</span>
+</div>
+
+<div class="cards">
+  <div class="card"><b>一次一屏</b><span>200dp 圆屏只承载一个主动作，不做多层菜单嵌套。</span></div>
+  <div class="card"><b>拇指可达</b><span>主按钮固定在底部弧内，点击区域不小于 44dp。</span></div>
+  <div class="card"><b>状态可见</b><span>在线、重连、失败、未读，任何时刻都能一眼看到。</span></div>
+  <div class="card"><b>断线可恢复</b><span>自动重连 + 失败消息点按重发，不丢用户的输入。</span></div>
+</div>
+
+<h2>02 核心界面 <em>SCREENS</em></h2>
+
+<div class="grid">
+
+  <!-- 01 权限引导 -->
+  <div class="cell">
+    <div class="watch"><div class="screen">
+      <div class="status">21:26</div>
+      <div class="h1">开启必要权限</div>
+      <div class="perm">
+        <div class="pic ok">BT</div>
+        <div class="pt"><b>蓝牙</b><span>已开启</span></div>
+        <div class="ps ok">✓</div>
+      </div>
+      <div class="perm">
+        <div class="pic warn">◎</div>
+        <div class="pt"><b>定位权限</b><span>仅用于搜索，不读取位置</span></div>
+        <div class="ps warn">去授权</div>
+      </div>
+      <div class="perm">
+        <div class="pic">◍</div>
+        <div class="pt"><b>通知</b><span>接收新消息提醒</span></div>
+        <div class="ps">去授权</div>
+      </div>
+      <button class="btn push">继续</button>
+    </div></div>
+    <div class="cap"><b>01</b><span>权限引导</span><em>首次启动 · 蓝牙 / 定位 / 通知</em></div>
+  </div>
+
+  <!-- 02 昵称 -->
+  <div class="cell">
+    <div class="watch"><div class="screen center">
+      <div class="status">21:26</div>
+      <div class="h1">给自己起个名字</div>
+      <div class="avatar-lg">阿</div>
+      <div class="field">手表-3F2A<span class="caret"></span></div>
+      <div class="dots">
+        <i class="on" style="background:#F59E0B"></i>
+        <i style="background:#3DDC97"></i>
+        <i style="background:#4C9AFF"></i>
+        <i style="background:#C084FC"></i>
+        <i style="background:#FF6B6B"></i>
+        <i style="background:#2DD4BF"></i>
+      </div>
+      <button class="btn push">下一步</button>
+    </div></div>
+    <div class="cap"><b>02</b><span>昵称与头像</span><em>默认取蓝牙名后 4 位 · 2–12 字</em></div>
+  </div>
+
+  <!-- 03 首页 -->
+  <div class="cell">
+    <div class="watch"><div class="screen">
+      <div class="status">21:26</div>
+      <div class="homerow">
+        <div class="av" style="background:#F59E0B">阿</div>
+        <div class="who">阿杰</div>
+        <div class="gear">⚙</div>
+      </div>
+      <div class="hero">近聊</div>
+      <div class="slogan">蓝牙直连 · 不用网络</div>
+      <div class="pill-status"><i></i>蓝牙已开启</div>
+      <button class="btn push">创建房间</button>
+      <button class="btn ghost">加入房间</button>
+    </div></div>
+    <div class="cap"><b>03</b><span>首页 · 未入房</span><em>已在房间时改为「房间卡片 + 进入聊天」</em></div>
+  </div>
+
+  <!-- 04 扫描 -->
+  <div class="cell">
+    <div class="watch"><div class="screen">
+      <div class="status">21:26</div>
+      <div class="topbar"><span class="back">‹</span><span class="ttl">加入房间</span><span class="act">↻</span></div>
+      <div class="radar">
+        <i class="rdot" style="left:18px;top:20px"></i>
+        <i class="rdot" style="left:54px;top:48px"></i>
+        <i class="rdot" style="left:38px;top:58px;opacity:.45"></i>
+      </div>
+      <div class="room">
+        <div class="rinfo"><b>周末爬山</b><span>阿杰 · 3/6 人 · 直连</span></div>
+        <div class="sig"><i></i><i></i><i></i></div>
+      </div>
+      <div class="room">
+        <div class="rinfo"><b>客厅小聚</b><span>小雨 · 1/6 人 · 中转</span></div>
+        <div class="sig s2"><i></i><i></i><i class="off"></i></div>
+      </div>
+      <div class="hint">没看到？让对方先创建房间<br>并保持 10 米内</div>
+    </div></div>
+    <div class="cap"><b>04</b><span>扫描加入</span><em>自动扫描 12 秒 · 已满置灰 · 锁标需口令</em></div>
+  </div>
+
+  <!-- 05 创建 -->
+  <div class="cell">
+    <div class="watch"><div class="screen">
+      <div class="status">21:26</div>
+      <div class="topbar"><span class="back">‹</span><span class="ttl">创建房间</span></div>
+      <div class="flabel">房间名</div>
+      <div class="field">我的房间<span class="caret"></span></div>
+      <div class="switchrow"><span>口令保护</span><span class="switch"></span></div>
+      <div class="seg"><span class="on">直连</span><span>中转</span></div>
+      <div class="hint2">直连：大家互连，房主离开也能继续聊</div>
+      <button class="btn push">创建并进入</button>
+    </div></div>
+    <div class="cap"><b>05</b><span>创建房间</span><em>默认直连 · 可选中转 · 可选 4 位口令</em></div>
+  </div>
+
+  <!-- 06 群聊 -->
+  <div class="cell">
+    <div class="watch"><div class="screen">
+      <div class="status">21:26</div>
+      <div class="topbar"><span class="back">‹</span><span class="ttl">周末爬山</span><span class="pill">3人</span></div>
+      <div class="sys">小雨 加入了房间</div>
+      <div class="msg">
+        <div class="av sm" style="background:#F59E0B">小</div>
+        <div><div class="nm">小雨</div><div class="bub">我到了山脚</div></div>
+      </div>
+      <div class="msg right"><div class="bub me">马上到，等我5分钟</div><span class="tick">✓</span></div>
+      <div class="msg">
+        <div class="av sm" style="background:#3DDC97">王</div>
+        <div><div class="nm">老王</div><div class="bub">好，亭子这等你</div></div>
+      </div>
+      <div class="inputbar">说点什么…</div>
+    </div></div>
+    <div class="cap"><b>06</b><span>群聊</span><em>群聊状态为「已发送」· 失败可点按重发</em></div>
+  </div>
+
+  <!-- 07 输入面板 -->
+  <div class="cell">
+    <div class="watch"><div class="screen">
+      <div class="status">21:26</div>
+      <div class="topbar"><span class="back">×</span><span class="ttl">发消息</span><span class="send">发送</span></div>
+      <div class="textarea">马上到，等我5分钟<span class="caret"></span></div>
+      <div class="chips"><span>在吗</span><span>好的</span><span>马上到</span><span>收到</span><span>晚点说</span></div>
+      <div class="ime"><b>系统输入法</b><span>由手表系统提供 · 应用不内置键盘</span></div>
+    </div></div>
+    <div class="cap"><b>07</b><span>输入面板</span><em>点输入框调起系统输入法 · 快捷短语兜底 · 草稿按会话保存</em></div>
+  </div>
+
+  <!-- 08 私聊 -->
+  <div class="cell">
+    <div class="watch"><div class="screen">
+      <div class="status">21:26</div>
+      <div class="topbar"><span class="back">‹</span><span class="ttl">小雨</span><span class="pill">在线</span></div>
+      <div class="msg">
+        <div class="av sm" style="background:#F59E0B">小</div>
+        <div><div class="nm">小雨</div><div class="bub">你到哪了？</div></div>
+      </div>
+      <div class="msg right"><div class="bub me">山脚了，在找停车位</div><span class="tick">✓</span></div>
+      <div class="msg">
+        <div class="av sm" style="background:#F59E0B">小</div>
+        <div><div class="nm">小雨</div><div class="bub">我在亭子这，穿红外套</div></div>
+      </div>
+      <div class="inputbar">说点什么…</div>
+    </div></div>
+    <div class="cap"><b>08</b><span>私聊</span><em>私聊状态为「已送达」· 不进入群聊</em></div>
+  </div>
+
+  <!-- 09 成员面板 -->
+  <div class="cell">
+    <div class="watch"><div class="screen">
+      <div class="status">21:26</div>
+      <div class="topbar"><span class="back">‹</span><span class="ttl">周末爬山</span><span class="pill">3人</span></div>
+      <div class="dim">
+        <div class="sys">小雨 加入了房间</div>
+        <div class="msg">
+          <div class="av sm" style="background:#F59E0B">小</div>
+          <div><div class="nm">小雨</div><div class="bub">我到了山脚</div></div>
+        </div>
+        <div class="msg right"><div class="bub me">马上到，等我5分钟</div><span class="tick">✓</span></div>
+      </div>
+      <div class="sheet">
+        <div class="sheet-title">成员 <b>3/6</b></div>
+        <div class="mrow">
+          <div class="av sm" style="background:#F59E0B">阿</div>
+          <div class="mi"><b>阿杰</b><span>我 · 在线 · 信号强</span></div>
+          <span class="tag2">房主</span>
+        </div>
+        <div class="mrow">
+          <div class="av sm" style="background:#F59E0B">小</div>
+          <div class="mi"><b>小雨</b><span>在线 · 信号中</span></div>
+          <span class="unread">2</span>
+        </div>
+        <div class="mrow">
+          <div class="av sm" style="background:#3DDC97">王</div>
+          <div class="mi"><b>老王</b><span>重连中…</span></div>
+        </div>
+        <div class="exit">退出房间</div>
+      </div>
+    </div></div>
+    <div class="cap"><b>09</b><span>成员面板</span><em>点成员进私聊 · 房主长按可移除 · 底部退出</em></div>
+  </div>
+
+  <!-- 10 设置 -->
+  <div class="cell">
+    <div class="watch"><div class="screen">
+      <div class="status">21:26</div>
+      <div class="h1 small" style="margin-bottom:8px">设置</div>
+      <div class="srow"><span>昵称与头像</span><span class="sv">阿杰 ›</span></div>
+      <div class="srow"><span>新消息通知</span><span class="switch on"></span></div>
+      <div class="srow"><span>震动</span><span class="switch on"></span></div>
+      <div class="srow"><span>快捷短语</span><span class="sv">6 条 ›</span></div>
+      <div class="srow"><span>省电白名单</span><span class="sv">去设置 ›</span></div>
+
+      <div class="srow danger"><span>清空聊天记录</span></div>
+    </div></div>
+    <div class="cap"><b>10</b><span>设置</span><em>通知 / 震动 / 快捷短语 / 白名单 / 清空</em></div>
+  </div>
+
+  <!-- 11 口令 -->
+  <div class="cell">
+    <div class="watch"><div class="screen">
+      <div class="status">21:26</div>
+      <div class="h1 small" style="text-align:center;margin-top:2px">输入房间口令</div>
+      <div class="pins"><i class="fill"></i><i class="fill"></i><i></i><i></i></div>
+      <div class="keypad">
+        <span>1</span><span>2</span><span>3</span>
+        <span>4</span><span>5</span><span>6</span>
+        <span>7</span><span>8</span><span>9</span>
+        <span class="blank"></span><span>0</span><span>⌫</span>
+      </div>
+      <div class="err">口令不对，再试一次</div>
+    </div></div>
+    <div class="cap"><b>11</b><span>口令输入</span><em>4 位数字 · 输入满自动校验 · 错误抖动</em></div>
+  </div>
+
+  <!-- 12 断线 -->
+  <div class="cell">
+    <div class="watch"><div class="screen">
+      <div class="status">21:26</div>
+      <div class="topbar"><span class="back">‹</span><span class="ttl">周末爬山</span><span class="pill dot">重连中</span></div>
+      <div class="banner">连接已断开，正在重连…</div>
+      <div class="msg">
+        <div class="av sm" style="background:#F59E0B">小</div>
+        <div><div class="nm">小雨</div><div class="bub">你们先吃，我晚点到</div></div>
+      </div>
+      <div class="msg right"><div class="bub me">好，我给你留位置</div><span class="fail">!</span></div>
+      <div class="inputbar off">等待重连…</div>
+    </div></div>
+    <div class="cap"><b>12</b><span>断线状态</span><em>黄色横幅 + 输入禁用 + 失败消息保留重发</em></div>
+  </div>
+
+</div>
+
+<footer>
+  <span>近聊 · 页面结构与交互设计 v1.0</span>
+  <span>设计基准 200dp 圆屏 · 截图按 300px 示意</span>
+</footer>
+
+</div>
+</body>
+</html>

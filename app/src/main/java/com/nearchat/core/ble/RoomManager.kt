@@ -1,0 +1,498 @@
+package com.nearchat.core.ble
+
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import com.nearchat.data.db.MemberEntity
+import com.nearchat.data.db.RoomEntity
+import com.nearchat.data.model.RoomMode
+import com.nearchat.data.model.MessageStatus
+import com.nearchat.data.model.privateConversationId
+import com.nearchat.data.prefs.SettingsStore
+import com.nearchat.data.repo.ChatRepository
+import com.nearchat.net.AdvertCodec
+import com.nearchat.net.ProtocolCodec
+import com.nearchat.net.RoomAdvert
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Glue between the BLE radios and the app: scanning, hosting, joining, and
+ * persisting the resulting roster. UI reads rooms/members from Room.
+ */
+class RoomManager(
+    context: Context,
+    private val repo: ChatRepository,
+    private val prefs: SettingsStore,
+    private val scope: CoroutineScope,
+) {
+
+    data class FoundRoom(
+        val device: BluetoothDevice,
+        val advert: RoomAdvert,
+        val rssi: Int,
+    )
+
+    sealed interface JoinState {
+        data object Idle : JoinState
+        data class Connecting(val name: String) : JoinState
+        data class Joined(val roomId: String, val relay: Boolean) : JoinState
+        data class Failed(val message: String) : JoinState
+    }
+
+    private val appContext = context.applicationContext
+    private val main = Handler(Looper.getMainLooper())
+
+    val scanning = MutableStateFlow(false)
+    val results = MutableStateFlow<List<FoundRoom>>(emptyList())
+    val scanError = MutableStateFlow<String?>(null)
+    val joinState = MutableStateFlow<JoinState>(JoinState.Idle)
+    val hosting = MutableStateFlow(false)
+    val linkLost = MutableStateFlow(false)
+
+    private var lastJoin: Pair<FoundRoom, String>? = null
+    private var reconnectAttempt = 0
+    private var reconnectRunnable: Runnable? = null
+    private var intentionalStop = false
+
+    var pending: FoundRoom? = null
+        private set
+
+    private val found = LinkedHashMap<String, FoundRoom>()
+    private var hostRadio: HostRadio? = null
+    private var joinRadio: JoinRadio? = null
+    private var hostedRoom: RoomEntity? = null
+    private var joinedRoomId: String? = null
+    private var scannerCallback: ScanCallback? = null
+
+    private class PendingPrivate(
+        val dstId: Int,
+        val text: String,
+        @Volatile var messageId: String? = null,
+        // null = waiting, true = delivered, false = failed
+        @Volatile var acked: Boolean? = null,
+        var attempts: Int = 0,
+        var timeout: Runnable? = null,
+    )
+
+    private val pendingPrivate = HashMap<Int, PendingPrivate>()
+
+    private val stopScanRunnable = Runnable { stopScan() }
+
+    fun select(foundRoom: FoundRoom) {
+        pending = foundRoom
+    }
+
+    fun localRoomId(roomKey: Int): String = "n" + Integer.toHexString(roomKey)
+
+    // ---------------------------------------------------------------- scanning
+
+    fun startScan() {
+        stopScan()
+        val manager = appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val adapter = manager?.adapter
+        if (adapter == null) {
+            scanError.value = "这台设备不支持蓝牙"
+            return
+        }
+        if (!adapter.isEnabled) {
+            scanError.value = "请先开启蓝牙"
+            return
+        }
+        val scanner = adapter.bluetoothLeScanner
+        if (scanner == null) {
+            scanError.value = "无法扫描，请检查蓝牙权限"
+            return
+        }
+        found.clear()
+        results.value = emptyList()
+        scanError.value = null
+        val callback = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                onScan(result)
+            }
+
+            override fun onBatchScanResults(results: MutableList<ScanResult>) {
+                results.forEach(::onScan)
+            }
+
+            override fun onScanFailed(errorCode: Int) {
+                main.post {
+                    scanning.value = false
+                    scanError.value = "扫描失败（错误码 $errorCode）"
+                }
+            }
+        }
+        scannerCallback = callback
+        val settings = ScanSettings.Builder()
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .setReportDelay(0)
+            .build()
+        val started = runCatching { scanner.startScan(null, settings, callback) }.isSuccess
+        if (!started) {
+            scanError.value = "无法开始扫描，请检查权限"
+            scannerCallback = null
+            return
+        }
+        scanning.value = true
+        main.postDelayed(stopScanRunnable, SCAN_WINDOW_MS)
+    }
+
+    private fun onScan(result: ScanResult) {
+        val data = result.scanRecord?.getManufacturerSpecificData(AdvertCodec.COMPANY_ID)
+            ?: return
+        val advert = AdvertCodec.decode(data) ?: return
+        if (advert.roomId == 0) return
+        val address = result.device.address
+        found[address] = FoundRoom(result.device, advert, result.rssi)
+        results.value = found.values.sortedByDescending { it.rssi }
+    }
+
+    fun stopScan() {
+        main.removeCallbacks(stopScanRunnable)
+        val manager = appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val scanner = manager?.adapter?.bluetoothLeScanner
+        val callback = scannerCallback
+        if (scanner != null && callback != null) {
+            runCatching { scanner.stopScan(callback) }
+        }
+        scannerCallback = null
+        scanning.value = false
+    }
+
+    // ----------------------------------------------------------------- hosting
+
+    fun hostRoom(room: RoomEntity, passHash: Int) {
+        stop()
+        hostedRoom = room
+        hosting.value = true
+        val radio = HostRadio(
+            context = appContext,
+            roomId = room.id,
+            roomName = room.name,
+            mode = if (room.mode == RoomMode.RELAY.name) RoomMode.RELAY else RoomMode.DIRECT,
+            passHash = passHash,
+            selfId = prefs.deviceId.hashCode(),
+            selfName = prefs.nickname,
+            selfAvatar = prefs.avatarColor,
+        )
+        hostRadio = radio
+        radio.listener = object : HostRadio.Listener {
+            override fun onMembers(members: List<ProtocolCodec.MemberInfo>) {
+                scope.launch(Dispatchers.IO) {
+                    syncRoster(room.id, members, announce = true)
+                }
+            }
+
+            override fun onError(message: String) {
+                hosting.value = false
+                scanError.value = message
+            }
+
+            override fun onText(from: Int, text: String) {
+                onIncomingText(hostedRoom?.id, from, text)
+            }
+
+            override fun onPrivate(from: Int, text: String, msgId: Int) {
+                onIncomingPrivate(hostedRoom?.id, from, text)
+            }
+
+            override fun onPrivateAck(msgId: Int, code: Int) {
+                handlePrivateAck(msgId, code)
+            }
+        }
+        radio.start()
+    }
+
+    // ----------------------------------------------------------------- joining
+
+    fun join(foundRoom: FoundRoom, passcode: String) {
+        stopScan()
+        intentionalStop = false
+        lastJoin = foundRoom to passcode
+        reconnectAttempt = 0
+        val passHash = if (passcode.isEmpty()) 0 else passcode.hashCode()
+        joinState.value = JoinState.Connecting(foundRoom.advert.name)
+        val hello = ProtocolCodec.Hello(
+            version = 1,
+            deviceId = prefs.deviceId.hashCode(),
+            avatar = prefs.avatarColor,
+            name = prefs.nickname,
+            passHash = passHash,
+            roomId = foundRoom.advert.roomId,
+        )
+        val radio = JoinRadio(appContext, foundRoom.device, hello)
+        joinRadio = radio
+        radio.listener = object : JoinRadio.Listener {
+            override fun onAccepted(
+                ack: ProtocolCodec.HelloAck,
+                members: List<ProtocolCodec.MemberInfo>,
+            ) {
+                val roomId = localRoomId(foundRoom.advert.roomId)
+                scope.launch(Dispatchers.IO) {
+                    repo.ensureRoom(
+                        id = roomId,
+                        name = ack.roomName.ifBlank { foundRoom.advert.name },
+                        mode = if (ack.mode == 1) RoomMode.RELAY else RoomMode.DIRECT,
+                        hostId = "p" + ack.hostId,
+                    )
+                    syncRoster(roomId, members, announce = false)
+                    withContext(Dispatchers.Main) {
+                        joinedRoomId = roomId
+                        linkLost.value = false
+                        reconnectAttempt = 0
+                        joinState.value = JoinState.Joined(roomId, ack.mode == 1)
+                    }
+                }
+            }
+
+            override fun onRejected(code: Int) {
+                joinState.value = JoinState.Failed(messageFor(code))
+            }
+
+            override fun onMembers(members: List<ProtocolCodec.MemberInfo>) {
+                val roomId = localRoomId(foundRoom.advert.roomId)
+                scope.launch(Dispatchers.IO) { syncRoster(roomId, members, announce = true) }
+            }
+
+            override fun onError(message: String) {
+                if (joinState.value is JoinState.Connecting) {
+                    joinState.value = JoinState.Failed(message)
+                }
+            }
+
+            override fun onClosed() {
+                if (joinState.value is JoinState.Connecting) {
+                    joinState.value = JoinState.Failed("连接已断开")
+                }
+                if (joinedRoomId != null && !intentionalStop) {
+                    linkLost.value = true
+                    scheduleReconnect()
+                }
+            }
+
+            override fun onText(from: Int, text: String) {
+                onIncomingText(joinedRoomId, from, text)
+            }
+
+            override fun onPrivate(from: Int, text: String, msgId: Int) {
+                onIncomingPrivate(joinedRoomId, from, text)
+            }
+
+            override fun onPrivateAck(msgId: Int, code: Int) {
+                handlePrivateAck(msgId, code)
+            }
+        }
+        radio.connect()
+    }
+
+    fun resetJoinState() {
+        joinState.value = JoinState.Idle
+    }
+
+    /** Reconnects to the last room; used by the banner and its retry button. */
+    fun retryReconnect() {
+        val target = lastJoin ?: return
+        reconnectAttempt = 0
+        reconnectRunnable?.let(main::removeCallbacks)
+        linkLost.value = true
+        join(target.first, target.second)
+    }
+
+    private fun scheduleReconnect() {
+        if (intentionalStop) return
+        val target = lastJoin ?: return
+        reconnectAttempt += 1
+        if (reconnectAttempt > MAX_RECONNECT_ATTEMPTS) return
+        val wait = minOf(2_000L * reconnectAttempt, 12_000L)
+        val runnable = Runnable {
+            if (!intentionalStop && linkLost.value) join(target.first, target.second)
+        }
+        reconnectRunnable = runnable
+        main.postDelayed(runnable, wait)
+    }
+
+    /** Sends a group text: persists locally, then hands it to the radio. */
+    fun sendText(roomId: String, conversationId: String, text: String) {
+        val body = text.trim().take(1000)
+        if (body.isEmpty()) return
+        val handedOff = hostRadio?.sendGroupText(body) ?: joinRadio?.sendGroupText(body) ?: false
+        scope.launch(Dispatchers.IO) {
+            repo.sendText(
+                roomId = roomId,
+                conversationId = conversationId,
+                text = body,
+                outgoing = true,
+                status = if (handedOff) MessageStatus.SENT else MessageStatus.FAILED,
+            )
+        }
+    }
+
+    /** Sends a private text with delivery ack and up to 3 attempts. */
+    fun sendPrivateText(roomId: String, peerDeviceId: String, text: String) {
+        val body = text.trim().take(1000)
+        if (body.isEmpty()) return
+        val dst = peerDeviceId.removePrefix("p").toIntOrNull()
+        val conversationId = privateConversationId(roomId, peerDeviceId)
+        if (dst == null || (hostRadio == null && joinRadio == null)) {
+            scope.launch(Dispatchers.IO) {
+                repo.sendText(roomId, conversationId, body, true, MessageStatus.FAILED)
+            }
+            return
+        }
+        val msgId = hostRadio?.sendPrivate(body, dst) ?: joinRadio!!.sendPrivate(body, dst)
+        val pending = PendingPrivate(dst, body)
+        pendingPrivate[msgId] = pending
+        scope.launch(Dispatchers.IO) {
+            val message = repo.sendText(roomId, conversationId, body, true, MessageStatus.PENDING)
+            pending.messageId = message.id
+            pending.acked?.let { ok ->
+                repo.updateMessageStatus(
+                    message.id,
+                    if (ok) MessageStatus.DELIVERED else MessageStatus.FAILED,
+                )
+            }
+        }
+        schedulePrivateTimeout(msgId)
+    }
+
+    private fun schedulePrivateTimeout(msgId: Int) {
+        val pending = pendingPrivate[msgId] ?: return
+        val runnable = Runnable { onPrivateTimeout(msgId) }
+        pending.timeout = runnable
+        main.postDelayed(runnable, PRIVATE_RETRY_MS)
+    }
+
+    private fun onPrivateTimeout(msgId: Int) {
+        val pending = pendingPrivate[msgId] ?: return
+        pending.attempts += 1
+        if (pending.attempts >= PRIVATE_MAX_ATTEMPTS) {
+            pendingPrivate.remove(msgId)
+            pending.messageId?.let { id ->
+                scope.launch(Dispatchers.IO) {
+                    repo.updateMessageStatus(id, MessageStatus.FAILED)
+                }
+            }
+            return
+        }
+        hostRadio?.resendPrivate(msgId, pending.dstId, pending.text)
+            ?: joinRadio?.resendPrivate(msgId, pending.dstId, pending.text)
+        schedulePrivateTimeout(msgId)
+    }
+
+    private fun handlePrivateAck(msgId: Int, code: Int) {
+        val pending = pendingPrivate.remove(msgId) ?: return
+        pending.timeout?.let(main::removeCallbacks)
+        val delivered = code == 0
+        pending.acked = delivered
+        pending.messageId?.let { id ->
+            scope.launch(Dispatchers.IO) {
+                repo.updateMessageStatus(
+                    id,
+                    if (delivered) MessageStatus.DELIVERED else MessageStatus.FAILED,
+                )
+            }
+        }
+    }
+
+    private fun onIncomingPrivate(roomId: String?, srcId: Int, text: String) {
+        val id = roomId ?: return
+        val body = text.trim()
+        if (body.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            val deviceId = if (srcId == prefs.deviceId.hashCode()) prefs.deviceId else "p$srcId"
+            val name = repo.members(id).firstOrNull { it.deviceId == deviceId }?.name ?: "成员"
+            repo.addIncomingText(
+                id,
+                deviceId,
+                name,
+                body,
+                privateConversationId(id, deviceId),
+            )
+            repo.bumpMemberUnread(id, deviceId)
+        }
+    }
+
+    private fun onIncomingText(roomId: String?, srcId: Int, text: String) {
+        val id = roomId ?: return
+        val body = text.trim()
+        if (body.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            val deviceId = if (srcId == prefs.deviceId.hashCode()) prefs.deviceId else "p$srcId"
+            val name = repo.members(id).firstOrNull { it.deviceId == deviceId }?.name ?: "成员"
+            repo.addIncomingText(id, deviceId, name, body)
+        }
+    }
+
+    fun stop() {
+        stopScan()
+        intentionalStop = true
+        reconnectRunnable?.let(main::removeCallbacks)
+        reconnectRunnable = null
+        linkLost.value = false
+        pendingPrivate.values.forEach { it.timeout?.let(main::removeCallbacks) }
+        pendingPrivate.clear()
+        hostRadio?.stop()
+        hostRadio = null
+        hosting.value = false
+        joinRadio?.close()
+        joinRadio = null
+        hostedRoom = null
+    }
+
+    private suspend fun syncRoster(
+        roomId: String,
+        members: List<ProtocolCodec.MemberInfo>,
+        announce: Boolean,
+    ) {
+        val previous = repo.members(roomId).associateBy { it.deviceId }
+        val rows = members.map { toEntity(roomId, it) }
+        repo.syncRoster(roomId, rows)
+        if (!announce) return
+        val incoming = rows.associateBy { it.deviceId }
+        rows.filter { it.deviceId != prefs.deviceId && previous[it.deviceId] == null }
+            .forEach { repo.addSystemMessage(roomId, "${it.name} 加入了房间") }
+        previous.values.filter { it.deviceId != prefs.deviceId && incoming[it.deviceId] == null }
+            .forEach { repo.addSystemMessage(roomId, "${it.name} 离开了房间") }
+    }
+
+    private fun toEntity(roomId: String, member: ProtocolCodec.MemberInfo): MemberEntity {
+        val deviceId = if (member.id == prefs.deviceId.hashCode()) {
+            prefs.deviceId
+        } else {
+            "p" + member.id
+        }
+        return MemberEntity(
+            roomId = roomId,
+            deviceId = deviceId,
+            name = member.name,
+            avatarColor = member.avatar,
+            isHost = member.isHost,
+            online = member.online,
+            lastSeenAt = System.currentTimeMillis(),
+        )
+    }
+
+    private fun messageFor(code: Int): String = when (code) {
+        1 -> "房间人满了（最多 6 台）"
+        2 -> "口令不对，再试一次"
+        3 -> "找不到这个房间了"
+        4 -> "版本不一致，请升级应用"
+        else -> "加入失败，请重试"
+    }
+
+    companion object {
+        const val SCAN_WINDOW_MS = 12_000L
+        const val PRIVATE_RETRY_MS = 1_500L
+        const val PRIVATE_MAX_ATTEMPTS = 3
+        const val MAX_RECONNECT_ATTEMPTS = 20
+    }
+}

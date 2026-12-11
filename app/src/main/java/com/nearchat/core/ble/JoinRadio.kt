@@ -1,0 +1,258 @@
+package com.nearchat.core.ble
+
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import com.nearchat.net.AckCode
+import com.nearchat.net.FrameCodec
+import com.nearchat.net.MsgType
+import com.nearchat.net.ProtocolCodec
+import com.nearchat.net.Reassembler
+import com.nearchat.session.GuestSession
+
+/**
+ * Guest side: connects to the host GATT server, performs the HELLO handshake and
+ * keeps a single write queue. Callbacks are marshalled onto the main thread.
+ */
+class JoinRadio(
+    context: Context,
+    private val device: BluetoothDevice,
+    private val hello: ProtocolCodec.Hello,
+) {
+
+    interface Listener {
+        fun onAccepted(ack: ProtocolCodec.HelloAck, members: List<ProtocolCodec.MemberInfo>)
+        fun onRejected(code: Int)
+        fun onMembers(members: List<ProtocolCodec.MemberInfo>)
+        fun onError(message: String)
+        fun onClosed()
+        fun onText(from: Int, text: String) {}
+        fun onPrivate(from: Int, text: String, msgId: Int) {}
+        fun onPrivateAck(msgId: Int, code: Int) {}
+    }
+
+    var listener: Listener? = null
+
+    private val appContext = context.applicationContext
+    private val main = Handler(Looper.getMainLooper())
+    private val guest = GuestSession(hello)
+    private val reassembler = Reassembler()
+
+    private var gatt: BluetoothGatt? = null
+    private var link: ClientLink? = null
+    private var buffer = ByteArray(0)
+    private var notified = false
+    private var closed = false
+
+    private val timeout = Runnable {
+        if (!notified) {
+            listener?.onError("连接超时，请靠近对方再试")
+            close()
+        }
+    }
+
+    fun connect() {
+        val manager = appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val adapter = manager?.adapter
+        if (adapter == null || !adapter.isEnabled) {
+            listener?.onError("请先开启蓝牙")
+            return
+        }
+        main.postDelayed(timeout, 8_000)
+        val connection = runCatching {
+            device.connectGatt(appContext, false, callback, BluetoothDevice.TRANSPORT_LE)
+        }.getOrNull()
+        if (connection == null) {
+            listener?.onError("连接失败，请重试")
+            close()
+            return
+        }
+        gatt = connection
+    }
+
+    fun close() {
+        if (closed) return
+        closed = true
+        main.removeCallbacks(timeout)
+        link?.onClosed = null
+        runCatching { gatt?.disconnect() }
+        runCatching { gatt?.close() }
+        gatt = null
+        link = null
+        listener?.onClosed()
+    }
+
+    private val callback = object : BluetoothGattCallback() {
+        override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            main.post {
+                if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    runCatching { gatt.discoverServices() }
+                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    if (!notified && !closed) {
+                        closed = true
+                        main.removeCallbacks(timeout)
+                        listener?.onError("连接断开，请靠近对方后重试")
+                        runCatching { gatt.close() }
+                    } else if (!closed) {
+                        closed = true
+                        main.removeCallbacks(timeout)
+                        listener?.onClosed()
+                        runCatching { gatt.close() }
+                    }
+                }
+            }
+        }
+
+        override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+            main.post {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    listener?.onError("连接失败，请重试")
+                    close()
+                    return@post
+                }
+                val service = gatt.getService(BleUuids.SERVICE)
+                val rx = service?.getCharacteristic(BleUuids.RX)
+                val tx = service?.getCharacteristic(BleUuids.TX)
+                if (rx == null || tx == null) {
+                    listener?.onError("对方不是近聊房间")
+                    close()
+                    return@post
+                }
+                runCatching { gatt.setCharacteristicNotification(tx, true) }
+                val cccd = tx.getDescriptor(BleUuids.CCCD)
+                if (cccd != null) {
+                    cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                    runCatching { gatt.writeDescriptor(cccd) }
+                }
+                val clientLink = ClientLink(gatt, rx)
+                clientLink.peerId = hello.deviceId
+                link = clientLink
+                main.postDelayed({
+                    if (!closed && !notified) clientLink.send(guest.helloFrame())
+                }, 120)
+            }
+        }
+
+        @Suppress("DEPRECATION")
+        override fun onCharacteristicChanged(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+        ) {
+            val value = characteristic.value ?: return
+            main.post { onBytes(value) }
+        }
+
+        override fun onCharacteristicWrite(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            status: Int,
+        ) {
+            main.post { link?.onWriteFinished() }
+        }
+
+        override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+            main.post { link?.updateMtu(mtu) }
+        }
+    }
+
+    private fun onBytes(bytes: ByteArray) {
+        var pending = buffer + bytes
+        while (true) {
+            when (val decoded = FrameCodec.decode(pending)) {
+                is FrameCodec.Decoded.Ok -> {
+                    pending = pending.copyOfRange(decoded.consumed, pending.size)
+                    handle(decoded.frame)
+                }
+                FrameCodec.Decoded.NeedMore -> break
+                is FrameCodec.Decoded.Bad -> {
+                    pending = ByteArray(0)
+                    break
+                }
+            }
+        }
+        buffer = pending
+    }
+
+    private fun handle(frame: com.nearchat.net.Frame) {
+        val logical = if (frame.total > 1) {
+            val payload = reassembler.add(frame) ?: return
+            com.nearchat.net.Frame(frame.type, frame.src, frame.dst, frame.msgId, 0, 1, payload)
+        } else {
+            frame
+        }
+        val out = guest.onFrame(logical)
+        out.forEach { link?.send(it) }
+        guest.drainIncoming().forEach { incoming ->
+            val text = String(incoming.payload, Charsets.UTF_8)
+            if (incoming.type == MsgType.PRIVATE) {
+                listener?.onPrivate(incoming.src, text, incoming.msgId)
+            } else {
+                listener?.onText(incoming.src, text)
+            }
+        }
+        guest.drainAcks().forEach { (msgId, code) -> listener?.onPrivateAck(msgId, code) }
+
+        val ack = guest.ack
+        if (ack != null) {
+            if (ack.code == AckCode.OK) {
+                if (!notified) {
+                    notified = true
+                    main.removeCallbacks(timeout)
+                    listener?.onAccepted(ack, guest.members)
+                } else {
+                    listener?.onMembers(guest.members)
+                }
+            } else {
+                if (!notified) {
+                    notified = true
+                    main.removeCallbacks(timeout)
+                    listener?.onRejected(ack.code)
+                    main.postDelayed({ close() }, 400)
+                }
+            }
+        } else if (guest.members.isNotEmpty()) {
+            listener?.onMembers(guest.members)
+        }
+        if (guest.closed && !closed) {
+            main.postDelayed({ close() }, 200)
+        }
+    }
+
+    fun send(frame: com.nearchat.net.Frame) {
+        link?.send(frame)
+    }
+
+    /** Sends one private frame to [dstId]; returns its message id. */
+    fun sendPrivate(text: String, dstId: Int): Int {
+        val msgId = textSeq++
+        val payload = text.toByteArray(Charsets.UTF_8)
+        link?.send(com.nearchat.net.Frame(MsgType.PRIVATE, hello.deviceId, dstId, msgId, 0, 1, payload))
+        return msgId
+    }
+
+    fun resendPrivate(msgId: Int, dstId: Int, text: String) {
+        val payload = text.toByteArray(Charsets.UTF_8)
+        link?.send(com.nearchat.net.Frame(MsgType.PRIVATE, hello.deviceId, dstId, msgId, 0, 1, payload))
+    }
+
+    val connected: Boolean get() = link != null
+
+    private var textSeq = 1_000
+
+    /** Sends one group text frame to the host, which relays it to the room. */
+    fun sendGroupText(text: String): Boolean {
+        val payload = text.toByteArray(Charsets.UTF_8)
+        if (payload.size > 255 * BleUuids.MAX_CHUNK) return false
+        val active = link ?: return false
+        active.send(com.nearchat.net.Frame(MsgType.TEXT, hello.deviceId, 0, textSeq++, 0, 1, payload))
+        return true
+    }
+}
