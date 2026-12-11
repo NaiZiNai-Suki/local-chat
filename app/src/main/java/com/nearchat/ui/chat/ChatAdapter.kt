@@ -143,10 +143,11 @@ class ChatAdapter(
         when (holder) {
             is IncomingHolder -> {
                 val member = members[message.senderId]
-                holder.name.text = message.senderName
+                val displayName = member?.name ?: message.senderName
+                holder.name.text = displayName
                 holder.name.visibility = if (isGroup) View.VISIBLE else View.GONE
                 holder.avatar.visibility = if (isGroup) View.VISIBLE else View.GONE
-                holder.avatar.initial = message.senderName
+                holder.avatar.initial = displayName
                 holder.avatar.colorIndex = member?.avatarColor ?: 0
             }
             is OutgoingHolder -> {

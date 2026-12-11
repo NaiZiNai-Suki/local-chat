@@ -84,6 +84,7 @@ class RoomManager(
     private var hostRadio: HostRadio? = null
     private var joinRadio: JoinRadio? = null
     private var memberRadio: MemberRadio? = null
+    private var guestRosterInit = false
     private var joinedRoomKey: Int = 0
     private val seenIncoming = LinkedHashSet<String>()
     private var localMsgSeq = 1
@@ -247,6 +248,7 @@ class RoomManager(
     fun join(foundRoom: FoundRoom, passcode: String) {
         stopScan()
         intentionalStop = false
+        guestRosterInit = false
         lastJoin = foundRoom to passcode
         reconnectAttempt = 0
         val passHash = if (passcode.isEmpty()) 0 else passcode.hashCode()
@@ -278,6 +280,7 @@ class RoomManager(
                         hostId = "p" + ack.hostId,
                     )
                     syncRoster(roomId, members, announce = false)
+                    guestRosterInit = true
                     withContext(Dispatchers.Main) {
                         val first = joinedRoomId == null
                         joinedRoomId = roomId
@@ -326,7 +329,9 @@ class RoomManager(
 
             override fun onMembers(members: List<ProtocolCodec.MemberInfo>) {
                 val roomId = localRoomId(foundRoom.advert.roomId)
-                scope.launch(Dispatchers.IO) { syncRoster(roomId, members, announce = true) }
+                val announce = guestRosterInit
+                guestRosterInit = true
+                scope.launch(Dispatchers.IO) { syncRoster(roomId, members, announce) }
             }
 
             override fun onError(message: String) {

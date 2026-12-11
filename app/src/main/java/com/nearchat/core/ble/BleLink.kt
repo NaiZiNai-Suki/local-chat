@@ -56,8 +56,10 @@ class ServerLink(
     }
 
     override fun send(frame: Frame) {
-        val chunk = (mtu - 3).coerceIn(20, BleUuids.MAX_CHUNK)
-        Frames.split(frame, chunk).forEach { queue.add(it) }
+        val writeSize = (mtu - 3).coerceIn(20, BleUuids.MAX_CHUNK)
+        Frames.encodeSegments(frame).forEach { encoded ->
+            encoded.toList().chunked(writeSize).forEach { queue.add(it.toByteArray()) }
+        }
         pump()
     }
 
@@ -135,8 +137,12 @@ class ClientLink(
     }
 
     override fun send(frame: Frame) {
-        val chunk = (mtu - 3).coerceIn(20, BleUuids.MAX_CHUNK)
-        synchronized(queue) { queue.addAll(Frames.split(frame, chunk)) }
+        val writeSize = (mtu - 3).coerceIn(20, BleUuids.MAX_CHUNK)
+        synchronized(queue) {
+            Frames.encodeSegments(frame).forEach { encoded ->
+                encoded.toList().chunked(writeSize).forEach { queue.add(it.toByteArray()) }
+            }
+        }
         drain()
     }
 
