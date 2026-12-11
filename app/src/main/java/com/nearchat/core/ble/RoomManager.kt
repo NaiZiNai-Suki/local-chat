@@ -279,13 +279,38 @@ class RoomManager(
                     )
                     syncRoster(roomId, members, announce = false)
                     withContext(Dispatchers.Main) {
+                        val first = joinedRoomId == null
                         joinedRoomId = roomId
                         linkLost.value = false
                         reconnectAttempt = 0
                         joinState.value = JoinState.Joined(roomId, ack.mode == 1)
                         joinStage.value = null
                         RoomService.start(appContext, ack.roomName.ifBlank { foundRoom.advert.name })
-                        if (ack.mode != 1) startMesh(foundRoom, passHash)
+                        if (first && ack.mode != 1) startMesh(foundRoom, passHash)
+                    }
+                }
+            }
+
+            override fun onProvisional() {
+                if (joinedRoomId != null) return
+                val roomId = localRoomId(foundRoom.advert.roomId)
+                joinedRoomKey = foundRoom.advert.roomId
+                joinStage.value = "已进入房间，正在同步名册…"
+                scope.launch(Dispatchers.IO) {
+                    repo.ensureRoom(
+                        id = roomId,
+                        name = foundRoom.advert.name,
+                        mode = if (foundRoom.advert.relay) RoomMode.RELAY else RoomMode.DIRECT,
+                        hostId = "",
+                    )
+                    withContext(Dispatchers.Main) {
+                        if (joinedRoomId == null) {
+                            joinedRoomId = roomId
+                            linkLost.value = false
+                            joinState.value = JoinState.Joined(roomId, foundRoom.advert.relay)
+                            RoomService.start(appContext, foundRoom.advert.name)
+                            if (!foundRoom.advert.relay) startMesh(foundRoom, passHash)
+                        }
                     }
                 }
             }

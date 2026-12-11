@@ -41,6 +41,8 @@ class JoinRadio(
         fun onText(from: Int, text: String, msgId: Int) {}
         fun onPrivate(from: Int, text: String, msgId: Int) {}
         fun onPrivateAck(msgId: Int, code: Int) {}
+        /** The link is up and HELLO was sent; let the user in without waiting for the host. */
+        fun onProvisional() {}
     }
 
     var listener: Listener? = null
@@ -57,11 +59,28 @@ class JoinRadio(
     private var closed = false
     private var roomEndedNotice = false
     private var helloAttempts = 0
+    private var subscribed = false
+    private var cccdTries = 0
+    private var cccd: BluetoothGattDescriptor? = null
+    private var provisionalSent = false
 
-    private val timeout = Runnable {
-        if (!notified) {
-            listener?.onError("连接超时，请确认对方房间仍在，并靠近后重试")
-            close()
+    private val provisional = Runnable {
+        if (!notified && !closed) {
+            provisionalSent = true
+            listener?.onProvisional()
+        }
+    }
+
+    private val timeout = object : Runnable {
+        override fun run() {
+            if (notified || closed) return
+            if (provisionalSent) {
+                listener?.onStage("已进入房间，正在同步名册…")
+                main.postDelayed(this, 15_000)
+            } else {
+                listener?.onError("连接超时，请确认对方房间仍在，并靠近后重试")
+                close()
+            }
         }
     }
 
@@ -139,29 +158,18 @@ class JoinRadio(
                     return@post
                 }
                 runCatching { gatt.setCharacteristicNotification(tx, true) }
-                val cccd = tx.getDescriptor(BleUuids.CCCD)
-                if (cccd != null) {
-                    if (android.os.Build.VERSION.SDK_INT >= 33) {
-                        runCatching {
-                            gatt.writeDescriptor(
-                                cccd,
-                                BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE,
-                            )
-                        }
-                    } else {
-                        @Suppress("DEPRECATION")
-                        cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                        @Suppress("DEPRECATION")
-                        runCatching { gatt.writeDescriptor(cccd) }
-                    }
-                }
+                cccd = tx.getDescriptor(BleUuids.CCCD)
+                writeCccd()
                 val clientLink = ClientLink(gatt, rx)
                 clientLink.peerId = hello.deviceId
                 link = clientLink
                 listener?.onStage("已发现服务，正在握手…")
                 // Do not race the descriptor write: send HELLO on its callback,
                 // and keep a timed fallback plus periodic retries.
-                main.postDelayed({ sendHello() }, 1_200)
+                main.postDelayed({
+                    if (!subscribed) writeCccd()
+                    sendHello()
+                }, 1_200)
             }
         }
 
@@ -171,7 +179,13 @@ class JoinRadio(
             status: Int,
         ) {
             main.post {
-                if (status == BluetoothGatt.GATT_SUCCESS) sendHello()
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    subscribed = true
+                    sendHello()
+                } else if (cccdTries < 6) {
+                    cccdTries++
+                    main.postDelayed({ writeCccd() }, 400)
+                }
             }
         }
 
@@ -215,12 +229,36 @@ class JoinRadio(
         }
     }
 
+    /** Enables notifications (CCCD) and retries when the stack reports GATT busy. */
+    private fun writeCccd() {
+        if (closed || subscribed) return
+        val g = gatt ?: return
+        val descriptor = cccd ?: return
+        val ok = if (android.os.Build.VERSION.SDK_INT >= 33) {
+            runCatching {
+                g.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+            }.getOrDefault(-1) == android.bluetooth.BluetoothStatusCodes.SUCCESS
+        } else {
+            @Suppress("DEPRECATION")
+            descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            @Suppress("DEPRECATION")
+            runCatching { g.writeDescriptor(descriptor) }.getOrDefault(false)
+        }
+        if (!ok && cccdTries < 6) {
+            cccdTries++
+            main.postDelayed({ writeCccd() }, 400)
+        }
+    }
+
     /** Sends HELLO and retries until accepted; the host treats a duplicate HELLO as a rejoin. */
     private fun sendHello() {
         if (closed || notified) return
         val active = link ?: return
+        if (helloAttempts == 0) {
+            listener?.onStage("已连接，正在同步房间…")
+            main.postDelayed(provisional, 3_000)
+        }
         active.send(guest.helloFrame())
-        if (helloAttempts == 0) listener?.onStage("正在等待房主确认…")
         helloAttempts++
         if (helloAttempts in 1..7) {
             main.postDelayed({ sendHello() }, 2_000)

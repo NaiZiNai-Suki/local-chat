@@ -43,6 +43,11 @@ class ServerLink(
     override var peerId: Int = 0
     private var mtu: Int = BleUuids.DEFAULT_MTU
 
+    private val queue = ArrayDeque<ByteArray>()
+    private var sending = false
+    private var retries = 0
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+
     override var onBytes: ((ByteArray) -> Unit)? = null
     override var onClosed: (() -> Unit)? = null
 
@@ -52,14 +57,50 @@ class ServerLink(
 
     override fun send(frame: Frame) {
         val chunk = (mtu - 3).coerceIn(20, BleUuids.MAX_CHUNK)
-        Frames.split(frame, chunk).forEach { bytes ->
-            if (android.os.Build.VERSION.SDK_INT >= 33) {
-                server.notifyCharacteristicChanged(device, tx, false, bytes)
-            } else {
-                tx.value = bytes
-                server.notifyCharacteristicChanged(device, tx, false)
-            }
+        Frames.split(frame, chunk).forEach { queue.add(it) }
+        pump()
+    }
+
+    /** Notifications must be serialized: Android drops them when the stack is still busy. */
+    private fun pump() {
+        if (sending) return
+        val bytes = queue.removeFirstOrNull() ?: return
+        val ok: Boolean
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val code = server.notifyCharacteristicChanged(device, tx, false, bytes)
+            ok = code == android.bluetooth.BluetoothStatusCodes.SUCCESS
+        } else {
+            @Suppress("DEPRECATION")
+            tx.value = bytes
+            @Suppress("DEPRECATION")
+            ok = server.notifyCharacteristicChanged(device, tx, false)
         }
+        if (!ok) {
+            // Stack busy: put the chunk back and retry shortly.
+            if (retries < 20) {
+                retries++
+                queue.addFirst(bytes)
+                handler.postDelayed({ pump() }, 40)
+            } else {
+                retries = 0
+            }
+            return
+        }
+        retries = 0
+        sending = true
+        // If onNotificationSent never arrives, keep the stream moving anyway.
+        handler.postDelayed({
+            if (sending) {
+                sending = false
+                pump()
+            }
+        }, 600)
+    }
+
+    fun onNotificationSent() {
+        sending = false
+        retries = 0
+        pump()
     }
 
     override fun close() {

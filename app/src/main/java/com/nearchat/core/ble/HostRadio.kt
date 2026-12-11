@@ -216,6 +216,10 @@ class HostRadio(
         override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
             main.post { links[device.address]?.updateMtu(mtu) }
         }
+
+        override fun onNotificationSent(device: BluetoothDevice, status: Int) {
+            main.post { links[device.address]?.onNotificationSent() }
+        }
     }
 
     private fun linkFor(device: BluetoothDevice): ServerLink? {
