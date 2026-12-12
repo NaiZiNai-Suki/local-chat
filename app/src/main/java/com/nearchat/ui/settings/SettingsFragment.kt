@@ -62,7 +62,7 @@ class SettingsFragment : Fragment() {
         })
         content.addView(row("快捷短语", "6 条") { nav.go(Screen.Phrases) })
         content.addView(row("省电白名单", "去设置") { showBatteryDialog() })
-        content.addView(row("关于近聊", "v${BuildConfig.VERSION_NAME}") { showAbout() })
+        content.addView(row("关于 Local Chat", "v${BuildConfig.VERSION_NAME}") { showAbout() })
 
         val clear = context.textOf("清空聊天记录", 13f, context.colorOf(R.color.md_error), true)
         clear.setPadding(0, context.dp(14), 0, context.dp(6))
@@ -123,7 +123,7 @@ class SettingsFragment : Fragment() {
             .setTitle("省电白名单")
             .setMessage(
                 "部分手表会在后台清理应用，导致息屏后收不到消息。\n\n" +
-                    "请在系统的电池/应用管理里，把近聊设为「不受限制」。"
+                    "请在系统的电池/应用管理里，把 Local Chat 设为「不受限制」。"
             )
             .setPositiveButton("去设置") { _, _ ->
                 val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
@@ -136,7 +136,7 @@ class SettingsFragment : Fragment() {
     private fun showAbout() {
         val context = requireContext()
         MaterialAlertDialogBuilder(context)
-            .setTitle("近聊")
+            .setTitle("Local Chat")
             .setMessage(
                 "版本 v${BuildConfig.VERSION_NAME}\n" +
                     "蓝牙直连，不用网络。\n\n" +

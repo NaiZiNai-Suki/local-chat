@@ -142,7 +142,7 @@ class ScanFragment : Fragment() {
                 launch {
                     manager.rawScanCount.collect { raw ->
                         if (raw > 0 && manager.results.value.isEmpty() && manager.scanning.value) {
-                            status.text = "已扫到 $raw 个蓝牙设备，暂无近聊房间"
+                            status.text = "已扫到 $raw 个蓝牙设备，暂无 Local Chat 房间"
                         }
                     }
                 }

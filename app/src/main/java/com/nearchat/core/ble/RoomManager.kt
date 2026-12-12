@@ -585,7 +585,7 @@ class RoomManager(
             val deviceId = if (srcId == prefs.deviceId.hashCode()) prefs.deviceId else "p$srcId"
             val name = repo.members(id).firstOrNull { it.deviceId == deviceId }?.name ?: "成员"
             repo.addIncomingText(id, deviceId, name, body)
-            notifyIfBackground(id, null, repo.room(id)?.name ?: "近聊", body)
+            notifyIfBackground(id, null, repo.room(id)?.name ?: "Local Chat", body)
         }
     }
 

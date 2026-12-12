@@ -148,7 +148,7 @@ class HomeFragment : Fragment() {
         val nav = (requireActivity() as NavigationHost).navigator
 
         root.addView(context.space(heightDp = 4))
-        val title = context.textOf("近聊", 22f, context.colorOf(R.color.md_on_surface), true)
+        val title = context.textOf("Local Chat", 20f, context.colorOf(R.color.md_on_surface), true)
         title.gravity = android.view.Gravity.CENTER_HORIZONTAL
         root.addView(title, LinearLayout.LayoutParams(MATCH, WRAP))
         val tagline = context.textOf(

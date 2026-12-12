@@ -71,6 +71,7 @@ object ChatItemBuilder {
 
 class ChatAdapter(
     private val isGroup: Boolean,
+    private val selfName: String,
     private val onClick: (MessageEntity) -> Unit,
     private val onLongClick: (MessageEntity) -> Unit
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
@@ -145,12 +146,11 @@ class ChatAdapter(
                 val member = members[message.senderId]
                 val displayName = member?.name ?: message.senderName
                 holder.name.text = displayName
-                holder.name.visibility = if (isGroup) View.VISIBLE else View.GONE
-                holder.avatar.visibility = if (isGroup) View.VISIBLE else View.GONE
-                holder.avatar.initial = displayName
-                holder.avatar.colorIndex = member?.avatarColor ?: 0
+                holder.name.visibility = View.VISIBLE
             }
             is OutgoingHolder -> {
+                holder.name.text = selfName.ifBlank { "我" }
+                holder.name.visibility = View.VISIBLE
                 val (label, color) = when (message.status) {
                     MessageStatus.PENDING.name -> "…" to context.colorOf(R.color.md_on_surface_variant)
                     MessageStatus.DELIVERED.name -> "✓✓" to context.colorOf(R.color.md_primary)
@@ -165,27 +165,18 @@ class ChatAdapter(
 
     private fun buildIncoming(context: android.content.Context): LinearLayout {
         val root = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.TOP
-            setPadding(0, context.dp(3), 0, context.dp(3))
-        }
-        val avatar = AvatarView(context).apply {
-            layoutParams = LinearLayout.LayoutParams(context.dp(24), context.dp(24))
-        }
-        root.addView(avatar)
-        val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(context.dp(6), 0, 0, 0)
+            gravity = Gravity.START
+            setPadding(0, context.dp(3), 0, context.dp(3))
         }
         val name = TextView(context).apply {
             textSize = 9f
             setTextColor(context.colorOf(R.color.md_on_surface_variant))
-            setPadding(context.dp(2), 0, 0, context.dp(2))
+            setPadding(context.dp(4), 0, 0, context.dp(2))
         }
-        column.addView(name)
+        root.addView(name)
         val bubble = bubbleView(context, incoming = true)
-        column.addView(bubble)
-        root.addView(column)
+        root.addView(bubble)
         return root
     }
 
@@ -195,6 +186,13 @@ class ChatAdapter(
             gravity = Gravity.END
             setPadding(0, context.dp(3), 0, context.dp(3))
         }
+        val name = TextView(context).apply {
+            textSize = 9f
+            setTextColor(context.colorOf(R.color.md_on_surface_variant))
+            setPadding(0, 0, context.dp(4), context.dp(2))
+            gravity = Gravity.END
+        }
+        root.addView(name)
         val bubble = bubbleView(context, incoming = false)
         root.addView(bubble)
         val status = TextView(context).apply {
@@ -233,14 +231,14 @@ class ChatAdapter(
     private class SimpleHolder(view: View) : RecyclerView.ViewHolder(view)
 
     private class IncomingHolder(view: LinearLayout) : RecyclerView.ViewHolder(view) {
-        val avatar: AvatarView = view.getChildAt(0) as AvatarView
-        val name: TextView = ((view.getChildAt(1) as LinearLayout).getChildAt(0)) as TextView
-        val bubble: TextView = ((view.getChildAt(1) as LinearLayout).getChildAt(1)) as TextView
+        val name: TextView = view.getChildAt(0) as TextView
+        val bubble: TextView = view.getChildAt(1) as TextView
     }
 
     private class OutgoingHolder(view: LinearLayout) : RecyclerView.ViewHolder(view) {
-        val bubble: TextView = view.getChildAt(0) as TextView
-        val status: TextView = view.getChildAt(1) as TextView
+        val name: TextView = view.getChildAt(0) as TextView
+        val bubble: TextView = view.getChildAt(1) as TextView
+        val status: TextView = view.getChildAt(2) as TextView
     }
 
     companion object {

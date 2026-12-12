@@ -153,7 +153,7 @@ class JoinRadio(
                 val rx = service?.getCharacteristic(BleUuids.RX)
                 val tx = service?.getCharacteristic(BleUuids.TX)
                 if (rx == null || tx == null) {
-                    listener?.onError("对方不是近聊房间")
+                    listener?.onError("对方不是 Local Chat 房间")
                     close()
                     return@post
                 }

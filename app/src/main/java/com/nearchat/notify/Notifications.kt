@@ -56,7 +56,7 @@ object Notifications {
         )
         return NotificationCompat.Builder(context, CHANNEL_ACTIVE)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("近聊 · 在房间里")
+            .setContentTitle("Local Chat · 在房间里")
             .setContentText(roomName)
             .setOngoing(true)
             .setSilent(true)

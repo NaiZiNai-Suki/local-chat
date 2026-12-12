@@ -24,7 +24,7 @@ class RoomServiceTest {
         service.onStartCommand(intent, 0, 1)
         val notification = shadowOf(service).lastForegroundNotification
         assertNotNull(notification)
-        assertEquals("近聊 · 在房间里", notification.extras.getCharSequence("android.title"))
+        assertEquals("Local Chat · 在房间里", notification.extras.getCharSequence("android.title"))
         assertEquals("周末爬山", notification.extras.getCharSequence("android.text"))
     }
 }

@@ -182,6 +182,8 @@ class InputSheet : DialogFragment() {
             RESULT_KEY,
             Bundle().apply { putString(RESULT_TEXT, text) }
         )
+        draftText = ""
+        edit.setText("")
         dismiss()
     }
 

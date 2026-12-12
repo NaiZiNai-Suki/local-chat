@@ -14,8 +14,8 @@ android {
         applicationId = "com.nearchat"
         minSdk = 26
         targetSdk = 33
-        versionCode = 5
-        versionName = "1.4.0"
+        versionCode = 6
+        versionName = "1.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

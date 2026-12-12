@@ -115,6 +115,7 @@ class ChatFragment : Fragment() {
         }
         adapter = ChatAdapter(
             isGroup = isGroup,
+            selfName = requireContext().appContainer.prefs.nickname,
             onClick = { message -> onMessageClick(message) },
             onLongClick = { message -> onMessageLongClick(message) }
         )

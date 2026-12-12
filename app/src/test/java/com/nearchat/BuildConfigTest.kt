@@ -16,6 +16,6 @@ class BuildConfigTest {
 
     @Test
     fun versionName_isCurrentRelease() {
-        assertEquals("1.4.0", BuildConfig.VERSION_NAME)
+        assertEquals("1.5.0", BuildConfig.VERSION_NAME)
     }
 }
