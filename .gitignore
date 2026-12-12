@@ -21,3 +21,6 @@ replay_pid*.log
 dist/nearchat-1.4-debug.apk
 dist/localchat-1.5-debug.apk
 tmp/
+build-*.log
+docs/mockups/ui.xml
+gradle/robolectric-deps/
