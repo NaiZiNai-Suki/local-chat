@@ -31,6 +31,11 @@ class SettingsStore(context: Context) {
         get() = prefs.getInt(KEY_AVATAR_COLOR, abs(deviceId.hashCode()) % AVATAR_COLOR_COUNT)
         set(value) = prefs.edit().putInt(KEY_AVATAR_COLOR, value).apply()
 
+    /** Absolute path of a locally stored, already cropped avatar image, if any. */
+    var avatarPath: String?
+        get() = prefs.getString(KEY_AVATAR_PATH, null)
+        set(value) = prefs.edit().putString(KEY_AVATAR_PATH, value).apply()
+
     var onboardingCompleted: Boolean
         get() = prefs.getBoolean(KEY_ONBOARDING, false)
         set(value) = prefs.edit().putBoolean(KEY_ONBOARDING, value).apply()
@@ -54,6 +59,7 @@ class SettingsStore(context: Context) {
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_NICKNAME = "nickname"
         private const val KEY_AVATAR_COLOR = "avatar_color"
+        private const val KEY_AVATAR_PATH = "avatar_path"
         private const val KEY_ONBOARDING = "onboarding_completed"
         private const val KEY_NOTIFICATIONS = "notifications_enabled"
         private const val KEY_VIBRATE = "vibrate_enabled"

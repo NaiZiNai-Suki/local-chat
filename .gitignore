@@ -19,3 +19,5 @@ hs_err_pid*.log
 replay_pid*.log
 .dsh-acl-recovery/
 dist/nearchat-1.4-debug.apk
+dist/localchat-1.5-debug.apk
+tmp/

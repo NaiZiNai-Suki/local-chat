@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
@@ -15,6 +16,7 @@ import com.nearchat.R
 import com.nearchat.appContainer
 import com.nearchat.core.nav.NavigationHost
 import com.nearchat.core.nav.Screen
+import com.nearchat.data.media.AvatarStore
 import com.nearchat.ui.common.AvatarView
 import com.nearchat.ui.common.colorOf
 import com.nearchat.ui.common.dp
@@ -26,7 +28,7 @@ import com.nearchat.ui.common.textOf
 import com.nearchat.ui.common.topBar
 import kotlinx.coroutines.launch
 
-/** P02 - nickname and avatar colour, used both on first run and from settings. */
+/** P02 - nickname and avatar, used both on first run and from settings. */
 class ProfileFragment : Fragment() {
 
     private var selectedColor = 0
@@ -35,6 +37,14 @@ class ProfileFragment : Fragment() {
     private lateinit var avatar: AvatarView
     private lateinit var input: EditText
     private lateinit var submit: MaterialButton
+
+    private val pickImage = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val context = requireContext()
+        val path = AvatarStore.save(context, uri) ?: return@registerForActivityResult
+        context.appContainer.prefs.avatarPath = path
+        avatar.setAvatarBitmap(AvatarStore.load(path))
+    }
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -65,13 +75,23 @@ class ProfileFragment : Fragment() {
         avatar = AvatarView(context).apply {
             initial = prefs.nickname
             colorIndex = selectedColor
+            setAvatarBitmap(AvatarStore.load(prefs.avatarPath))
         }
         val avatarRow = context.row().apply { gravity = android.view.Gravity.CENTER_HORIZONTAL }
         avatarRow.addView(avatar, LinearLayout.LayoutParams(context.dp(40), context.dp(40)))
         root.addView(avatarRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = context.dp(2); bottomMargin = context.dp(2) })
+        ).apply { topMargin = context.dp(2) })
+
+        val pick = context.textOf("选择头像", 10f, context.colorOf(R.color.md_primary))
+        pick.gravity = android.view.Gravity.CENTER_HORIZONTAL
+        pick.setPadding(0, context.dp(2), 0, context.dp(2))
+        pick.setOnClickListener { pickImage.launch("image/*") }
+        root.addView(pick, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
 
         input = EditText(context).apply {
             hint = "昵称（2–12 个字）"

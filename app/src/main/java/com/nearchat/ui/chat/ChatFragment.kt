@@ -168,8 +168,11 @@ class ChatFragment : Fragment() {
                 } else {
                     repo.markPrivateRead(roomId, peerId!!)
                 }
-                if (autoScroll) {
-                    recycler.post { recycler.scrollToPosition(adapter.itemCount - 1) }
+                val last = adapter.itemCount - 1
+                if (last >= 0) {
+                    recycler.post {
+                        recycler.scrollToPosition(last)
+                    }
                 }
             }
         }

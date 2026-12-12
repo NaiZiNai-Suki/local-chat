@@ -114,8 +114,14 @@ class ChatAdapter(
                 }
                 SimpleHolder(view)
             }
-            TYPE_IN -> IncomingHolder(buildIncoming(context))
-            else -> OutgoingHolder(buildOutgoing(context))
+            TYPE_IN -> {
+                val built = buildIncoming(context)
+                IncomingHolder(built.first, built.second)
+            }
+            else -> {
+                val built = buildOutgoing(context)
+                OutgoingHolder(built.first, built.second)
+            }
         }
     }
 
@@ -163,28 +169,40 @@ class ChatAdapter(
         }
     }
 
-    private fun buildIncoming(context: android.content.Context): LinearLayout {
-        val root = LinearLayout(context).apply {
+    private fun buildIncoming(context: android.content.Context): Pair<LinearLayout, LinearLayout> {
+        val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.START
-            setPadding(0, context.dp(3), 0, context.dp(3))
         }
         val name = TextView(context).apply {
             textSize = 9f
             setTextColor(context.colorOf(R.color.md_on_surface_variant))
             setPadding(context.dp(4), 0, 0, context.dp(2))
         }
-        root.addView(name)
+        column.addView(name)
         val bubble = bubbleView(context, incoming = true)
-        root.addView(bubble)
-        return root
+        column.addView(bubble)
+
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = RecyclerView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setPadding(0, context.dp(3), 0, context.dp(3))
+        }
+        root.addView(column, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        root.addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
+        return root to column
     }
 
-    private fun buildOutgoing(context: android.content.Context): LinearLayout {
-        val root = LinearLayout(context).apply {
+    private fun buildOutgoing(context: android.content.Context): Pair<LinearLayout, LinearLayout> {
+        val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.END
-            setPadding(0, context.dp(3), 0, context.dp(3))
         }
         val name = TextView(context).apply {
             textSize = 9f
@@ -192,17 +210,31 @@ class ChatAdapter(
             setPadding(0, 0, context.dp(4), context.dp(2))
             gravity = Gravity.END
         }
-        root.addView(name)
+        column.addView(name)
         val bubble = bubbleView(context, incoming = false)
-        root.addView(bubble)
+        column.addView(bubble)
         val status = TextView(context).apply {
             textSize = 9f
             setTextColor(context.colorOf(R.color.md_on_surface_variant))
             setPadding(0, context.dp(2), context.dp(4), 0)
             gravity = Gravity.END
         }
-        root.addView(status)
-        return root
+        column.addView(status)
+
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = RecyclerView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setPadding(0, context.dp(3), 0, context.dp(3))
+        }
+        root.addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
+        root.addView(column, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        return root to column
     }
 
     private fun bubbleView(context: android.content.Context, incoming: Boolean): TextView =
@@ -226,19 +258,22 @@ class ChatAdapter(
                 )
             )
             typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+            tag = "bubble"
         }
 
     private class SimpleHolder(view: View) : RecyclerView.ViewHolder(view)
 
-    private class IncomingHolder(view: LinearLayout) : RecyclerView.ViewHolder(view) {
-        val name: TextView = view.getChildAt(0) as TextView
-        val bubble: TextView = view.getChildAt(1) as TextView
+    private class IncomingHolder(view: LinearLayout, column: LinearLayout) :
+        RecyclerView.ViewHolder(view) {
+        val name: TextView = column.getChildAt(0) as TextView
+        val bubble: TextView = column.getChildAt(1) as TextView
     }
 
-    private class OutgoingHolder(view: LinearLayout) : RecyclerView.ViewHolder(view) {
-        val name: TextView = view.getChildAt(0) as TextView
-        val bubble: TextView = view.getChildAt(1) as TextView
-        val status: TextView = view.getChildAt(2) as TextView
+    private class OutgoingHolder(view: LinearLayout, column: LinearLayout) :
+        RecyclerView.ViewHolder(view) {
+        val name: TextView = column.getChildAt(0) as TextView
+        val bubble: TextView = column.getChildAt(1) as TextView
+        val status: TextView = column.getChildAt(2) as TextView
     }
 
     companion object {

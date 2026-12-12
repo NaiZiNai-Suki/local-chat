@@ -18,6 +18,7 @@ import com.nearchat.core.permissions.Permissions
 import com.nearchat.data.db.MemberEntity
 import com.nearchat.data.db.MessageEntity
 import com.nearchat.data.db.RoomEntity
+import com.nearchat.data.media.AvatarStore
 import com.nearchat.data.model.RoomMode
 import com.nearchat.ui.common.AvatarView
 import com.nearchat.ui.common.MATCH
@@ -109,6 +110,7 @@ class HomeFragment : Fragment() {
         val avatar = AvatarView(context).apply {
             initial = prefs.nickname
             colorIndex = prefs.avatarColor
+            setAvatarBitmap(AvatarStore.load(prefs.avatarPath))
         }
         top.addView(avatar, LinearLayout.LayoutParams(context.dp(28), context.dp(28)))
         top.addView(context.space(widthDp = 6))
