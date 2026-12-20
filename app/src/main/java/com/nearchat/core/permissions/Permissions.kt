@@ -67,7 +67,23 @@ object Permissions {
     fun locationServicesOn(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return true
         val manager = context.getSystemService(LocationManager::class.java) ?: return false
-        return manager.isLocationEnabled
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return manager.isLocationEnabled
+        }
+        // LocationManager.isLocationEnabled() only exists on API 28+; older
+        // watches (e.g. Android 8.1 / OPPO Watch 2) crash with NoSuchMethodError.
+        val mode = runCatching {
+            Settings.Secure.getInt(
+                context.contentResolver,
+                Settings.Secure.LOCATION_MODE,
+                Settings.Secure.LOCATION_MODE_OFF
+            )
+        }.getOrDefault(Settings.Secure.LOCATION_MODE_OFF)
+        if (mode != Settings.Secure.LOCATION_MODE_OFF) return true
+        return runCatching {
+            manager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }.getOrDefault(false)
     }
 
     /** Human-readable reason why scanning cannot work, or null when it can. */

@@ -14,13 +14,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import java.time.ZoneId
+import java.util.TimeZone
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ChatAdapterLayoutTest {
 
-    private val zone: ZoneId = ZoneId.of("Asia/Shanghai")
+    private val zone: TimeZone = TimeZone.getTimeZone("Asia/Shanghai")
 
     private fun message(outgoing: Boolean) = MessageEntity(
         id = if (outgoing) "m-out" else "m-in",

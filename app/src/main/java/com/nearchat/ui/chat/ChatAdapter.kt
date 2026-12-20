@@ -19,10 +19,11 @@ import com.nearchat.ui.common.AvatarView
 import com.nearchat.ui.common.colorOf
 import com.nearchat.ui.common.dp
 import com.nearchat.ui.common.textOf
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 /** One visual row of the chat list. */
 sealed interface ChatItem {
@@ -33,25 +34,28 @@ sealed interface ChatItem {
 
 object ChatItemBuilder {
 
-    private val timeFormat = DateTimeFormatter.ofPattern("HH:mm")
-    private val dateFormat = DateTimeFormatter.ofPattern("M月d日")
     private const val GAP_MS = 10 * 60 * 1000L
 
-    fun build(messages: List<MessageEntity>, zone: ZoneId = ZoneId.systemDefault()): List<ChatItem> {
+    fun build(
+        messages: List<MessageEntity>,
+        zone: TimeZone = TimeZone.getDefault()
+    ): List<ChatItem> {
         val out = ArrayList<ChatItem>(messages.size + 6)
-        var lastDay: LocalDate? = null
+        val calendar = Calendar.getInstance(zone)
+        val now = System.currentTimeMillis()
+        var lastDay = -1L
         var lastTs = 0L
         messages.forEach { message ->
             if (message.kind == MessageKind.SYSTEM.name) {
                 out.add(ChatItem.System(message.text))
                 return@forEach
             }
-            val day = Instant.ofEpochMilli(message.createdAt).atZone(zone).toLocalDate()
+            val day = dayKey(message.createdAt, calendar)
             if (day != lastDay) {
-                out.add(ChatItem.Separator(dateLabel(day, zone)))
+                out.add(ChatItem.Separator(dateLabel(message.createdAt, now, zone)))
                 lastDay = day
             } else if (message.createdAt - lastTs > GAP_MS) {
-                out.add(ChatItem.Separator(Instant.ofEpochMilli(message.createdAt).atZone(zone).format(timeFormat)))
+                out.add(ChatItem.Separator(format(message.createdAt, zone, "HH:mm")))
             }
             lastTs = message.createdAt
             out.add(ChatItem.Bubble(message))
@@ -59,13 +63,30 @@ object ChatItemBuilder {
         return out
     }
 
-    private fun dateLabel(day: LocalDate, zone: ZoneId): String {
-        val today = LocalDate.now(zone)
+    /** Year * 1000 + day-of-year, stable for comparing calendar days in [zone]. */
+    private fun dayKey(timestamp: Long, calendar: Calendar): Long {
+        calendar.timeInMillis = timestamp
+        return calendar.get(Calendar.YEAR) * 1000L + calendar.get(Calendar.DAY_OF_YEAR)
+    }
+
+    private fun dateLabel(timestamp: Long, now: Long, zone: TimeZone): String {
+        val calendar = Calendar.getInstance(zone)
+        val day = dayKey(timestamp, calendar)
+        val today = dayKey(now, calendar)
+        calendar.timeInMillis = now
+        calendar.add(Calendar.DAY_OF_YEAR, -1)
+        val yesterday = calendar.get(Calendar.YEAR) * 1000L + calendar.get(Calendar.DAY_OF_YEAR)
         return when (day) {
             today -> "今天"
-            today.minusDays(1) -> "昨天"
-            else -> day.format(dateFormat)
+            yesterday -> "昨天"
+            else -> format(timestamp, zone, "M月d日")
         }
+    }
+
+    private fun format(timestamp: Long, zone: TimeZone, pattern: String): String {
+        val formatter = SimpleDateFormat(pattern, Locale.CHINA)
+        formatter.timeZone = zone
+        return formatter.format(Date(timestamp))
     }
 }
 

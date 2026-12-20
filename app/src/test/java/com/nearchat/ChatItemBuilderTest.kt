@@ -15,6 +15,7 @@ import java.time.ZoneId
 class ChatItemBuilderTest {
 
     private val zone: ZoneId = ZoneId.systemDefault()
+    private val timeZone: java.util.TimeZone = java.util.TimeZone.getTimeZone(zone)
 
     private fun at(daysAgo: Long, hour: Int, minute: Int): Long =
         LocalDate.now(zone).minusDays(daysAgo)
@@ -48,7 +49,7 @@ class ChatItemBuilderTest {
                 message("m1", at(1, 23, 50)),
                 message("m2", at(0, 0, 10))
             ),
-            zone
+            timeZone
         )
 
         assertEquals(
@@ -65,7 +66,7 @@ class ChatItemBuilderTest {
                 message("m2", at(0, 10, 5)),
                 message("m3", at(0, 10, 25))
             ),
-            zone
+            timeZone
         )
 
         assertEquals(listOf("今天", "m1", "m2", "10:25", "m3"), labels(items))
@@ -78,7 +79,7 @@ class ChatItemBuilderTest {
                 message("m1", at(0, 10, 0)),
                 message("s1", at(0, 10, 1), MessageKind.SYSTEM, "阿杰 加入了房间")
             ),
-            zone
+            timeZone
         )
 
         assertTrue(items[0] is ChatItem.Separator)

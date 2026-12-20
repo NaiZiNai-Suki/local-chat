@@ -12,10 +12,10 @@ android {
 
     defaultConfig {
         applicationId = "com.nearchat"
-        minSdk = 26
+        minSdk = 23
         targetSdk = 33
-        versionCode = 7
-        versionName = "1.6.0"
+        versionCode = 8
+        versionName = "1.7.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
